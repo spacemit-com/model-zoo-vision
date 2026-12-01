@@ -12,6 +12,11 @@
 #include <unistd.h>
 #include <stdexcept>
 #include <string>
+
+// OpenCV and the MPP headers both define MIN.
+#ifdef MIN
+#undef MIN
+#endif
 extern "C" {
 #include "v2d/v2d_api.h"
 }

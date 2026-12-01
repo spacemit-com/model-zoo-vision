@@ -374,14 +374,8 @@ bool v2d_nv12_to_bgr(const VideoFrameInfo& src_nv12, VideoFrameInfo& dst_bgr, cv
 }
 
 void preload_vi_plugin() {
-#ifdef VISION_MPP_STAGING_LIB
-    const std::string dir = VISION_MPP_STAGING_LIB;
-    if (!dir.empty() && access(dir.c_str(), F_OK) == 0) {
-        const char* old = std::getenv("LD_LIBRARY_PATH");
-        std::string merged = dir;
-        if (old != nullptr && old[0] != '\0') { merged += ":"; merged += old; }
-        (void)setenv("LD_LIBRARY_PATH", merged.c_str(), 1);
-    }
+#ifdef VISION_MPP_LIBRARY_DIR
+    const std::string dir = VISION_MPP_LIBRARY_DIR;
     for (const char* name : {"/libvi_k3_cam_plugin.so", "/libvi_k1_cam_plugin.so"}) {
         const std::string so = dir + name;
         if (access(so.c_str(), F_OK) != 0) continue;

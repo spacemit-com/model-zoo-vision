@@ -49,6 +49,21 @@ python3 -c "from spacemit_vision import VisionServiceNative; print('ok')"
 
 如需仅编扩展不打包：`-DBUILD_PYTHON_WHEEL=OFF`；纯 C++：`-DBUILD_PYTHON_BINDINGS=OFF`。
 
+#### MPP 与 V2D
+
+MPP 用于支持该后端的 C++ 示例采集摄像头帧，V2D 用于模型预处理。两者默认关闭，分别用 `-DVISION_WITH_MPP=ON` 和 `-DVISION_WITH_V2D=ON` 启用，共用 Bianbu 的 `mpp` deb 包。
+
+```bash
+sudo apt update
+sudo apt install mpp
+cmake -S . -B build -DVISION_WITH_MPP=ON -DVISION_WITH_V2D=ON
+cmake --build build -j
+```
+
+已有构建目录若缓存了 `STAGING_DIR`，重新配置时加 `-U STAGING_DIR` 切到 deb 包。旧版 SDK 仍可显式指定 `-DSTAGING_DIR=/path/to/output/staging`。OpenCL 由 `-DVISION_WITH_OPENCL=ON` 独立启用。
+
+如果链接时报 `libavcodec` 找不到 `libspacemit_mpp.so.0`，刷新软件源后执行 `sudo apt install mpp libavcodec62 libavformat62` 更新配套包。已验证 Bianbu 的 `mpp 1.0.1` 与 `libavcodec62 7:8.0.1-3ubuntu2bb2` 都使用 `.so.1`。
+
 ### 2.2. 下载模型
 
 模型统一放在 **`~/.cache/models/vision/<type>/`**（如 `~/.cache/models/vision/yolov8/`）。若运行示例时提示「Model file not found」，请在对应示例目录下执行下载脚本：

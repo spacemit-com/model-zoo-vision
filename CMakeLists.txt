@@ -127,25 +127,47 @@ if(OpenCV_VERSION VERSION_GREATER_EQUAL 5)
 endif()
 
 if(VISION_WITH_MPP OR VISION_WITH_V2D)
-    if(NOT DEFINED STAGING_DIR)
-        set(STAGING_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../output/staging")
+    if(STAGING_DIR)
+        # Explicit opt-in for the legacy SDK staging layout.
+        set(_vision_mpp_include_dir "${STAGING_DIR}/include")
+        set(VISION_MPP_LIB "${STAGING_DIR}/lib/libmpp.so")
+        if(NOT EXISTS "${VISION_MPP_LIB}")
+            message(FATAL_ERROR
+                "Legacy MPP library not found at ${VISION_MPP_LIB}. "
+                "Unset STAGING_DIR to use the system mpp deb package.")
+        endif()
+    else()
+        # Use the deb headers and library together. A source install under
+        # /usr/local may have the same SONAME and shadow the deb's pkg-config file.
+        find_path(VISION_MPP_DEB_INCLUDE_DIR
+            NAMES sys/sys_api.h
+            PATHS /usr/include/spacemit_mpp
+            NO_DEFAULT_PATH
+        )
+        find_library(VISION_MPP_DEB_LIBRARY
+            NAMES spacemit_mpp
+            PATHS "/usr/lib/${CMAKE_LIBRARY_ARCHITECTURE}" /usr/lib
+            NO_DEFAULT_PATH
+        )
+        if(NOT VISION_MPP_DEB_INCLUDE_DIR OR NOT VISION_MPP_DEB_LIBRARY)
+            message(FATAL_ERROR
+                "MPP/V2D requires the system mpp deb package (headers in "
+                "/usr/include/spacemit_mpp and libspacemit_mpp.so in /usr/lib). "
+                "Install mpp or pass -DSTAGING_DIR=<output/staging> for a legacy SDK build.")
+        endif()
+        set(_vision_mpp_include_dir "${VISION_MPP_DEB_INCLUDE_DIR}")
+        set(VISION_MPP_LIB "${VISION_MPP_DEB_LIBRARY}")
     endif()
-    set(VISION_MPP_LIB "${STAGING_DIR}/lib/libmpp.so")
-    if(NOT EXISTS "${VISION_MPP_LIB}")
-        message(FATAL_ERROR
-            "MPP/V2D requested but ${VISION_MPP_LIB} not found. "
-            "Build MPP first or pass -DSTAGING_DIR=<output/staging>.")
-    endif()
-    set(VISION_MPP_RPATH "${STAGING_DIR}/lib")
+    get_filename_component(VISION_MPP_RPATH "${VISION_MPP_LIB}" DIRECTORY)
     set(VISION_MPP_INCLUDE_DIRS
-        "${STAGING_DIR}/include"
-        "${STAGING_DIR}/include/sys"
-        "${STAGING_DIR}/include/uvc"
-        "${STAGING_DIR}/include/vdec"
-        "${STAGING_DIR}/include/v2d"
-        "${STAGING_DIR}/include/vi"
+        "${_vision_mpp_include_dir}"
+        "${_vision_mpp_include_dir}/sys"
+        "${_vision_mpp_include_dir}/uvc"
+        "${_vision_mpp_include_dir}/vdec"
+        "${_vision_mpp_include_dir}/v2d"
+        "${_vision_mpp_include_dir}/vi"
     )
-    message(STATUS "Vision MPP/V2D dependencies (staging: ${STAGING_DIR})")
+    message(STATUS "Vision MPP/V2D: ${VISION_MPP_LIB} (headers: ${_vision_mpp_include_dir})")
 else()
     message(STATUS "Vision MPP disabled (pass -DVISION_WITH_MPP=ON to enable)")
 endif()
@@ -273,7 +295,7 @@ target_include_directories(vision PUBLIC
 if(VISION_WITH_MPP)
     target_compile_definitions(vision PRIVATE
         VISION_HAS_MPP=1
-        VISION_MPP_STAGING_LIB="${VISION_MPP_RPATH}"
+        VISION_MPP_LIBRARY_DIR="${VISION_MPP_RPATH}"
     )
 endif()
 target_compile_definitions(vision PRIVATE VISION_WITH_V2D=$<BOOL:${VISION_WITH_V2D}>)

@@ -131,19 +131,7 @@ MPP 只负责采集并持有原生帧，`auto` 根据帧的 `NV12 + DMA-BUF`
 推理结束后执行，不作为模型预处理输入。C++ 示例会在首帧分别打印
 MPP 帧输入类型和实际选择的 `v2d` / `opencl` / `cpu` 预处理后端。
 
-OpenCL 和 MPP 都是可选构建项，开发板上启用两者的示例：
-
-```bash
-cmake -S . -B build \
-  -DVISION_WITH_OPENCL=ON \
-  -DVISION_WITH_MPP=ON \
-  -DSTAGING_DIR=/path/to/output/staging
-cmake --build build -j
-```
-
-V2D 由独立的 `-DVISION_WITH_V2D=ON` 选项启用。
-只启用 OpenCL 并不会自动启用 MPP；只启用 MPP 也不会改变
-`preprocess.backend` 的策略。
+安装依赖和启用选项见[根 README 的 MPP 与 V2D](../../README.md#mpp-与-v2d)。
 
 ## 5. 故障排查
 

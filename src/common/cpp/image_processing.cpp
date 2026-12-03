@@ -6,10 +6,11 @@
 #include "image_processing.h"
 
 #include <algorithm>
-#include <limits>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <fstream>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -22,6 +23,91 @@
 namespace fs = std::filesystem;
 
 namespace vision_common {
+
+namespace {
+
+struct LinearSample {
+    int first;
+    int second;
+    float fraction;
+};
+
+LinearSample linear_resize_sample(int dst, double scale, int source_size) {
+    const float coord = static_cast<float>((dst + 0.5) * scale - 0.5);
+    const int first = cvFloor(coord);
+    return {std::clamp(first, 0, source_size - 1),
+            std::clamp(first + 1, 0, source_size - 1), coord - first};
+}
+
+// Evaluate the full resize only at destination pixels inside roi. Returns
+// false when float rounding could change a threshold decision.
+bool try_restore_mask_roi(
+    const cv::Mat& source, const cv::Rect& roi, float threshold, cv::Mat* mask) {
+    const int64_t image_pixels = static_cast<int64_t>(mask->cols) * mask->rows;
+    const int64_t roi_pixels = static_cast<int64_t>(roi.width) * roi.height;
+    // Keep OpenCV's optimized path for small images, large boxes, identity
+    // resizing and downsampling.
+    constexpr int kMinOutputPixels = 1280 * 720;
+    constexpr int kRoiAreaDivisor = 16;
+    if (image_pixels < kMinOutputPixels || roi_pixels > image_pixels / kRoiAreaDivisor ||
+        source.cols >= mask->cols || source.rows >= mask->rows ||
+        !std::isfinite(threshold) || !cv::checkRange(source)) {
+        return false;
+    }
+
+    double minimum, maximum;
+    cv::minMaxLoc(source, &minimum, &maximum);
+    const double magnitude = std::max({
+        std::abs(minimum), std::abs(maximum), std::abs(static_cast<double>(threshold)),
+        static_cast<double>(std::numeric_limits<float>::min())});
+    if (magnitude > std::numeric_limits<float>::max() / 2.0) return false;
+    // The float interpolation can round differently with FMA. Defer close
+    // comparisons to the same OpenCV resize used by the reference path.
+    const float rounding_margin = static_cast<float>(
+        8.0 * std::numeric_limits<float>::epsilon() * magnitude);
+    const double sx = 1.0 / (static_cast<double>(mask->cols) / source.cols);
+    const double sy = 1.0 / (static_cast<double>(mask->rows) / source.rows);
+    std::vector<LinearSample> columns;
+    columns.reserve(roi.width);
+    for (int x = 0; x < roi.width; ++x) {
+        columns.push_back(linear_resize_sample(roi.x + x, sx, source.cols));
+    }
+
+    // The two source rows for bilinear interpolation are adjacent or equal.
+    // Cache their horizontal results by parity across consecutive output rows.
+    std::vector<float> horizontal(static_cast<size_t>(roi.width) * 2);
+    std::array<int, 2> cached_rows{-1, -1};
+    const auto horizontal_row = [&](int y) {
+        const int slot = y % 2;
+        float* row = horizontal.data() + static_cast<size_t>(slot) * roi.width;
+        if (cached_rows[slot] != y) {
+            const float* input = source.ptr<float>(y);
+            for (int x = 0; x < roi.width; ++x) {
+                const LinearSample& s = columns[x];
+                row[x] = s.first == s.second ? input[s.first]
+                    : input[s.first] * (1.0f - s.fraction) + input[s.second] * s.fraction;
+            }
+            cached_rows[slot] = y;
+        }
+        return row;
+    };
+    for (int y = 0; y < roi.height; ++y) {
+        const LinearSample s = linear_resize_sample(roi.y + y, sy, source.rows);
+        const float* first = horizontal_row(s.first);
+        const float* second = horizontal_row(s.second);
+        uint8_t* output = mask->ptr<uint8_t>(roi.y + y) + roi.x;
+        bool certain = true;
+        for (int x = 0; x < roi.width; ++x) {
+            const float score = first[x] * (1.0f - s.fraction) + second[x] * s.fraction;
+            certain &= std::abs(score - threshold) > rounding_margin;
+            output[x] = score > threshold ? 255 : 0;
+        }
+        if (!certain) return false;
+    }
+    return true;
+}
+
+}  // namespace
 
 float mask_logit_threshold(float threshold) {
     if (!std::isfinite(threshold) || threshold > 1.0f) {
@@ -82,14 +168,16 @@ cv::Mat restore_instance_mask(
     const int y2 = pixel_boundary(box.y2, original_size.height);
     if (x1 >= x2 || y1 >= y2) return mask;
 
-    // Resize in full-image coordinates before cropping the bbox. Resizing a
-    // rounded source bbox separately shifts the sampling phase and mask edges.
-    cv::Mat restored;
-    cv::resize(logits(content),
-        restored, original_size, 0, 0, cv::INTER_LINEAR);
     const cv::Rect roi(x1, y1, x2 - x1, y2 - y1);
-    cv::Mat destination = mask(roi);
-    cv::compare(restored(roi), threshold, destination, cv::CMP_GT);
+    const cv::Mat source = logits(content);
+    if (!try_restore_mask_roi(source, roi, threshold, &mask)) {
+        // Resize in full-image coordinates before cropping. This also
+        // overwrites the entire ROI if the fast path had to stop partway.
+        cv::Mat restored;
+        cv::resize(source, restored, original_size, 0, 0, cv::INTER_LINEAR);
+        cv::Mat destination = mask(roi);
+        cv::compare(restored(roi), threshold, destination, cv::CMP_GT);
+    }
     return mask;
 }
 

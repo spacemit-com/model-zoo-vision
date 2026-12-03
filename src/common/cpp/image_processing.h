@@ -38,8 +38,8 @@ inline std::array<uint8_t, 256> collect_present_u8_labels(
 // Nonfinite values and thresholds above 1 are rejected.
 float mask_logit_threshold(float threshold);
 
-// Remove letterbox padding, resize logits to original-image coordinates, then
-// crop/threshold inside the bbox. Returns a full-size binary uint8 mask.
+// Remove letterbox padding and threshold bilinearly sampled logits within the
+// bbox in original-image coordinates. Returns a full-size binary uint8 mask.
 cv::Mat restore_instance_mask(
     const cv::Mat& logits, const BoundingBox& box,
     const vision_operators::ImagePreprocessGeometry& geometry,

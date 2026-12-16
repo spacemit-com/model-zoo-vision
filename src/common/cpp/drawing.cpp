@@ -15,6 +15,40 @@
 
 namespace vision_common {
 
+namespace {
+
+void draw_oriented_detection(cv::Mat& image, const OrientedDetectionResult& detection,
+    const std::vector<std::string>& labels, int thickness) {
+    constexpr float kCoordinateLimit = 1 << 26;
+    const cv::Scalar color(0, 255, 0);
+    cv::Point points[4];
+    for (size_t i = 0; i < detection.corners.size(); ++i) {
+        const auto& p = detection.corners[i];
+        if (!std::isfinite(p.x) || !std::isfinite(p.y)) {
+            return;
+        }
+        points[i] = {cvRound(std::clamp(p.x, -kCoordinateLimit, kCoordinateLimit)),
+            cvRound(std::clamp(p.y, -kCoordinateLimit, kCoordinateLimit))};
+    }
+    const cv::Point* contour = points;
+    const int count = 4;
+    cv::polylines(image, &contour, &count, 1, true, color, thickness, cv::LINE_AA);
+    if (detection.label < 0) {
+        return;
+    }
+    const auto index = static_cast<size_t>(detection.label);
+    const std::string name = index < labels.size() ? labels[index] : "Class " + std::to_string(index);
+    const auto* top = std::min_element(points, points + count,
+        [](const cv::Point& a, const cv::Point& b) { return a.y < b.y; });
+    const cv::Point origin(std::clamp(top->x, 0, image.cols - 1), std::clamp(top->y - 3, 0, image.rows - 1));
+    const std::string text = name + ": " + std::to_string(detection.score).substr(0, 4);
+    const cv::Point baseline(origin.x, std::max(origin.y, std::min(14, image.rows - 1)));
+    cv::putText(image, text, baseline, cv::FONT_HERSHEY_SIMPLEX, 0.5, cv::Scalar(0, 0, 0), 3, cv::LINE_AA);
+    cv::putText(image, text, baseline, cv::FONT_HERSHEY_SIMPLEX, 0.5, color, 1, cv::LINE_AA);
+}
+
+}  // namespace
+
 void draw_detections(
     cv::Mat& image,
     const std::vector<vision_common::DetectionResult>& detections,
@@ -294,6 +328,7 @@ void draw_results(
 
     // Separate results by type
     std::vector<DetectionResult> detections;
+    std::vector<OrientedDetectionResult> oriented_detections;
     std::vector<PoseResult> poses;
     std::vector<SegmentationResult> segmentations;
     std::vector<TrackingResult> trackings;
@@ -307,6 +342,8 @@ void draw_results(
             using T = std::decay_t<decltype(r)>;
             if constexpr (std::is_same_v<T, DetectionResult>) {
                 detections.push_back(r);
+            } else if constexpr (std::is_same_v<T, OrientedDetectionResult>) {
+                oriented_detections.push_back(r);
             } else if constexpr (std::is_same_v<T, PoseResult>) {
                 poses.push_back(r);
             } else if constexpr (std::is_same_v<T, SegmentationResult>) {
@@ -439,6 +476,9 @@ void draw_results(
     // Draw each type with appropriate function
     if (!detections.empty()) {
         draw_detections(image, detections, labels, cv::Scalar(0, 255, 0), line_thickness);
+    }
+    for (const auto& detection : oriented_detections) {
+        draw_oriented_detection(image, detection, labels, line_thickness);
     }
     if (!poses.empty()) {
         draw_keypoints(image, poses, 0.2f, cv::Scalar(0, 255, 0), cv::Scalar(255, 0, 0), line_thickness, 5);

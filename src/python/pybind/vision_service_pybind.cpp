@@ -33,7 +33,7 @@ struct PyFlatResult {
     cv::Mat mask;
     std::vector<float> class_scores;
     std::string text;                          // OCR: recognized string
-    std::vector<vision::KeyPoint> polygon;     // OCR: text-box quadrilateral corners
+    std::vector<vision::KeyPoint> polygon;     // OCR and oriented detection corners
     cv::Mat disparity;
     cv::Mat depth;
     std::vector<float> descriptors;
@@ -72,6 +72,11 @@ PyFlatResult ToFlatResult(const vision::Result& r) {
     } else if (const vision::Text* t = std::get_if<vision::Text>(&r)) {
         out.text = t->text;
         out.polygon = t->polygon;
+    } else if (const auto* obb = std::get_if<vision::OrientedDetection>(&r)) {
+        out.polygon.reserve(obb->corners.size());
+        for (const auto& corner : obb->corners) {
+            out.polygon.push_back({corner.x, corner.y, 0.0F});
+        }
     } else if (const vision::Disparity* d = std::get_if<vision::Disparity>(&r)) {
         if (d->map && !d->map->empty()) {
             out.disparity = *d->map;

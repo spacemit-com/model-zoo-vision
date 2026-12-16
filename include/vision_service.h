@@ -12,6 +12,7 @@
 #ifndef VISION_SERVICE_H
 #define VISION_SERVICE_H
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -54,6 +55,15 @@ struct Detection {
     BoundingBox bbox;
     float score = 0.0f;
     int label = -1;
+};
+
+// Oriented object detection. Corners are in perimeter order in the original
+// image's pixel coordinates and may extend outside the image. bbox encloses them.
+struct OrientedDetection {
+    BoundingBox bbox;
+    float score = 0.0f;
+    int label = -1;
+    std::array<cv::Point2f, 4> corners{};
 };
 
 // Image classification (ResNet, MobileNet, Emotion...).
@@ -168,7 +178,8 @@ using Result = std::variant<
     Disparity,
     DepthMap,
     LocalFeatures,
-    FeatureMatch>;
+    FeatureMatch,
+    OrientedDetection>;
 
 using ResultList = std::vector<Result>;
 
@@ -191,7 +202,8 @@ inline BoundingBox get_bbox(const Result& r) {
     return std::visit([](const auto& v) -> BoundingBox {
         using T = std::decay_t<decltype(v)>;
         if constexpr (std::is_same_v<T, Detection> || std::is_same_v<T, Pose> ||
-            std::is_same_v<T, Segmentation> || std::is_same_v<T, Tracking>) {
+            std::is_same_v<T, Segmentation> || std::is_same_v<T, Tracking> ||
+            std::is_same_v<T, OrientedDetection>) {
             return v.bbox;
         } else {
             return BoundingBox{};

@@ -35,6 +35,7 @@ using BoundingBox = vision::BoundingBox;
 using KeyPoint = vision::KeyPoint;
 
 using DetectionResult = vision::Detection;
+using OrientedDetectionResult = vision::OrientedDetection;
 using ClassificationResult = vision::Classification;
 using PoseResult = vision::Pose;
 using SegmentationResult = vision::Segmentation;
@@ -178,6 +179,7 @@ inline BoundingBox get_bbox(const ModelResult& r) {
         using T = std::decay_t<decltype(result)>;
         if constexpr (
             std::is_same_v<T, DetectionResult> ||
+            std::is_same_v<T, OrientedDetectionResult> ||
             std::is_same_v<T, PoseResult> ||
             std::is_same_v<T, SegmentationResult> ||
             std::is_same_v<T, TrackingResult>) {
@@ -193,6 +195,7 @@ inline int get_label(const ModelResult& r) {
         using T = std::decay_t<decltype(result)>;
         if constexpr (
             std::is_same_v<T, DetectionResult> ||
+            std::is_same_v<T, OrientedDetectionResult> ||
             std::is_same_v<T, ClassificationResult> ||
             std::is_same_v<T, PoseResult> ||
             std::is_same_v<T, SegmentationResult> ||

@@ -73,33 +73,50 @@ setup_ld_library_path() {
   LD_LIBRARY_PATH="$(IFS=:; echo "${paths[*]}")"
 }
 
+download_test_image() (
+  local image="$1"
+  local base_url="${VISION_ASSETS_URL:-https://archive.spacemit.com/spacemit-ai/model_zoo/assets}"
+  local url="${base_url%/}/image/${image##*/}"
+  local part
+
+  mkdir -p "$(dirname "$image")"
+  part="$(mktemp "$image.part.XXXXXX")"
+  trap 'rm -f -- "$part"' EXIT
+
+  echo "Downloading PR test image: $url"
+  if command -v wget >/dev/null 2>&1; then
+    wget -nv -O "$part" "$url"
+  elif command -v curl >/dev/null 2>&1; then
+    curl -fsSL -o "$part" "$url"
+  else
+    echo "ERROR: need wget or curl to download the PR test image." >&2
+    return 1
+  fi
+  if [[ ! -s "$part" ]]; then
+    echo "ERROR: empty PR test image response: $url" >&2
+    return 1
+  fi
+  mv -fT -- "$part" "$image"
+)
+
 ensure_model_and_image() {
   local model="${HOME}/.cache/models/vision/yolov8/yolov8n_no_dfl.q.onnx"
   local image="${HOME}/.cache/assets/image/006_test.jpg"
-  local missing=0
 
   if [[ ! -f "$model" ]]; then
     echo "Missing model: $model"
-    missing=1
+    bash examples/yolov8/scripts/download_models.sh
   fi
   if [[ ! -f "$image" ]]; then
     echo "Missing image: $image"
-    missing=1
-  fi
-
-  if [[ "$missing" -eq 1 ]]; then
-    echo "Attempting fallback download (yolov8 model + referenced assets)..."
-    bash examples/yolov8/scripts/download_models.sh
-    bash scripts/download_assets.sh
+    download_test_image "$image"
   fi
 
   if [[ ! -f "$model" || ! -f "$image" ]]; then
     echo "ERROR: required model/image still missing after fallback download." >&2
     echo "  Model: $model" >&2
     echo "  Image: $image" >&2
-    echo "Pre-seed PR runner cache or run:" >&2
-    echo "  bash examples/yolov8/scripts/download_models.sh" >&2
-    echo "  bash scripts/download_assets.sh" >&2
+    echo "Pre-seed the PR runner cache with the files listed above." >&2
     exit 1
   fi
 

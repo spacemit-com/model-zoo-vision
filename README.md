@@ -30,8 +30,25 @@ sudo apt-get install -y python3-spacemit-ort opencv-spacemit spacemit-onnxruntim
 
 安装后 Eigen / OpenBLAS 默认位于 `/opt/eigen-spacemit`、`/opt/openblas-spacemit`（与 `CMakeLists.txt` 一致）。
 
+**K1（Bianbu 2.3）**
 
-**Python 安装（推荐先用于跑通示例）：**
+K1 的 Vision Python 接口使用 `numpy>=1.26,<2` 和系统提供的 `opencv-spacemit`。在 SDK 中执行 `mm` 生成 wheel 后，在 Vision 目录创建虚拟环境。
+
+安装时将示例文件名替换为本次 `mm` 生成的带 `+k1` 的 wheel 文件名。以下以 CPython 3.12 为例。
+
+```bash
+sudo apt install python3-venv python3-numpy python3-yaml
+python3 -m venv --system-site-packages .venv
+source .venv/bin/activate
+pyver=$(python3 -E -c 'import sys; print("%d.%d" % sys.version_info[:2])')
+echo "/opt/opencv-spacemit/lib/python${pyver}/dist-packages" > ".venv/lib/python${pyver}/site-packages/vision_k1.pth"
+python3 -E -m pip install src/python/dist/spacemit_vision-0.1.3+k1-cp312-cp312-linux_riscv64.whl
+python3 -E -c 'import numpy, cv2; print(numpy.__version__, numpy.__file__, cv2.__file__)'
+```
+
+如果 `PYTHONPATH` 中还有其他版本的 NumPy，运行示例时也使用 `python3 -E`。
+
+**其他环境**
 
 Python 接口由 `spacemit_vision` wheel 提供（C++ `VisionService` 绑定）。
 `BUILD_PYTHON_BINDINGS` / `BUILD_PYTHON_WHEEL` 默认均为 ON，一条构建命令即可编译并打出 wheel
@@ -42,10 +59,14 @@ Python 接口由 `spacemit_vision` wheel 提供（C++ `VisionService` 绑定）�
 python3 -m pip install -U pybind11 build setuptools wheel
 cmake -S . -B build && cmake --build build -j        # whl 产出在 src/python/dist/
 
-# 2) 安装并自检
-python3 -m pip install --force-reinstall src/python/dist/*.whl
+# 2) 安装并自检，文件名以本次构建输出为准
+python3 -m pip install --force-reinstall src/python/dist/spacemit_vision-0.1.3-cp314-cp314-linux_riscv64.whl
 python3 -c "from spacemit_vision import VisionServiceNative; print('ok')"
 ```
+
+SDK 通过 `lunch` 选择目标，交叉编译时自动传入目标 Python 的 SOABI。直接用 CMake 交叉编译 RISC-V wheel 时，指定 `-DBUILD_TARGET=k1` 或 `-DBUILD_TARGET=k3`。显式指定的板型优先于 SDK 环境变量。
+
+交叉编译 Linux wheel 时，如果工具链未提供目标 SOABI，在目标系统上执行 `python3 -c 'import sysconfig; print(sysconfig.get_config_var("SOABI"))'`，将输出作为 `-DPYTHON_SOABI=<目标 SOABI>` 传给 CMake。打包解释器与目标扩展须使用相同的 CPython 版本和 ABI。
 
 如需仅编扩展不打包：`-DBUILD_PYTHON_WHEEL=OFF`；纯 C++：`-DBUILD_PYTHON_BINDINGS=OFF`。
 
@@ -147,8 +168,11 @@ bianbu@k3:~/.cache/assets# tree
 
 **编译**：环境准备、源码拉取与 Model Zoo 在 SDK 中的编译与集成说明见 SpacemiT 社区文档 [SpacemiT Model Zoo](https://www.spacemit.com/community/document/info?lang=zh&nodepath=software/SDK/bianbu/ai/model-zoo.md)（使用 repo 时需先完成 `repo init`、`repo sync` 等）。
 
+运行 `lunch` 时选择对应的构建目标。例如，K1（Bianbu 2.3）可选择 `k1-muse-pipro-minimal`。
+
 ```bash
 source build/envsetup.sh
+lunch
 cd components/model_zoo/vision
 mm
 ```
@@ -327,7 +351,7 @@ score = VisionServiceNative.embedding_similarity(image_emb, text_emb)
 ## 4. 常见问题
 
 1. **Python 导入报错 `No module named 'spacemit_vision'`**  
-   请按 [2.1](#21-安装依赖) 编译并安装 wheel：`cmake --build build -j` 后 `pip install src/python/dist/*.whl`。
+   请按 [2.1](#21-安装依赖) 选择对应平台的 wheel 并安装。
 
 2. **模型文件未找到**  
    运行 `examples/<model>/scripts/download_models.sh` 将模型下载到 `~/.cache/models/vision/<type>/`，详见 2.2。

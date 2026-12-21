@@ -215,6 +215,7 @@ std::optional<vision_core::InferIntent> PickImageIntent(
         vision_core::InferIntent::kDetect,
         vision_core::InferIntent::kClassify,
         vision_core::InferIntent::kExtractLocalFeatures,
+        vision_core::InferIntent::kSuperResolution,
     };
     for (vision_core::InferIntent preferred : priority) {
         if (IntentDeclared(intents, preferred)) {

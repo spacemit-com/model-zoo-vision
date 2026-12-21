@@ -139,6 +139,13 @@ struct DepthMap {
     int label = -1;
 };
 
+// Super-resolved image in the output pixel grid, owned by the result.
+struct SuperResolution {
+    std::shared_ptr<cv::Mat> image;  // CV_8UC1 grayscale or CV_8UC3 BGR
+    float score = 1.0f;
+    int label = -1;
+};
+
 // Sparse local image features. Descriptors are row-major:
 // keypoints.size() x descriptor_dim.
 struct LocalFeatures {
@@ -179,7 +186,8 @@ using Result = std::variant<
     DepthMap,
     LocalFeatures,
     FeatureMatch,
-    OrientedDetection>;
+    OrientedDetection,
+    SuperResolution>;
 
 using ResultList = std::vector<Result>;
 

@@ -36,6 +36,7 @@ struct PyFlatResult {
     std::vector<vision::KeyPoint> polygon;     // OCR and oriented detection corners
     cv::Mat disparity;
     cv::Mat depth;
+    cv::Mat image;
     std::vector<float> descriptors;
     int descriptor_dim = 0;
     int image_width = 0;
@@ -84,6 +85,10 @@ PyFlatResult ToFlatResult(const vision::Result& r) {
     } else if (const vision::DepthMap* d = std::get_if<vision::DepthMap>(&r)) {
         if (d->map && !d->map->empty()) {
             out.depth = *d->map;
+        }
+    } else if (const auto* sr = std::get_if<vision::SuperResolution>(&r)) {
+        if (sr->image) {
+            out.image = *sr->image;
         }
     } else if (const vision::LocalFeatures* f =
                 std::get_if<vision::LocalFeatures>(&r)) {
@@ -380,6 +385,14 @@ PYBIND11_MODULE(_vision_service_cpp, m) {
                     return py::none();
                 }
                 return MatToNumpy(r.depth);
+            })
+        .def_property_readonly(
+            "image",
+            [](const PyFlatResult& r) -> py::object {
+                if (r.image.empty()) {
+                    return py::none();
+                }
+                return MatToNumpy(r.image);
             })
         .def("__repr__", [](const PyFlatResult& r) {
             return "<VisionServiceResult x1=" + std::to_string(r.x1) + " y1=" + std::to_string(r.y1) +

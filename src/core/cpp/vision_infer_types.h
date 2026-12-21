@@ -76,6 +76,7 @@ enum class InferIntent {
     kMonocularDepth,
     kExtractLocalFeatures,
     kMatchLocalFeatures,
+    kSuperResolution,
 };
 
 // Unified inference-time parameters: nonpositive floats and negative integers

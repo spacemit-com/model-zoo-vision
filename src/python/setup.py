@@ -1,3 +1,7 @@
+import os
+import sysconfig
+from pathlib import Path
+
 from setuptools import find_packages, setup
 from setuptools.dist import Distribution
 
@@ -8,9 +12,51 @@ class BinaryDistribution(Distribution):
         return True
 
 
+def is_k1_target():
+    target = os.environ.get("BUILD_TARGET")
+    if target:
+        return target.split("-", 1)[0] == "k1"
+
+    platform = os.environ.get("_PYTHON_HOST_PLATFORM")
+    if platform == "linux-riscv64":
+        raise RuntimeError("Set BUILD_TARGET=k1 or BUILD_TARGET=k3 when cross-compiling a RISC-V wheel.")
+    if platform:
+        return False
+
+    # Standalone native builds can run without an SDK target.
+    try:
+        compatible = Path("/proc/device-tree/compatible").read_bytes().split(b"\0")
+    except OSError:
+        return False
+    return b"spacemit,k1-x" in compatible
+
+
+# Wheel tags come from the packaging interpreter, even when cross-compiling.
+python_abi = sysconfig.get_config_var("SOABI")
+target_os, _, target_arch = os.environ.get("_PYTHON_HOST_PLATFORM", "").partition("-")
+for extension in Path(__file__).parent.glob("spacemit_vision/_vision_service_cpp.cpython-*.so"):
+    abi = extension.name.split(".", 2)[1]
+    if target_os == "linux" and f"-{target_arch}-linux-" not in abi:
+        raise RuntimeError(f"{extension.name} does not match the target architecture {target_arch}.")
+    if abi.split("-", 2)[:2] != python_abi.split("-", 2)[:2]:
+        raise RuntimeError(
+            f"{extension.name} is incompatible with {python_abi}. "
+            "Build the wheel with a Python interpreter matching the target ABI."
+        )
+
+
+# K1 uses opencv-spacemit's cv2 extension, built against the NumPy 1.x ABI.
+k1 = is_k1_target()
+vision_deps = (
+    ["numpy>=1.26.0,<2"]
+    if k1
+    else ["numpy>=1.26.0", "opencv-python>=4.8.0"]
+)
+
+
 setup(
     name="spacemit_vision",
-    version="0.1.3",
+    version="0.1.3+k1" if k1 else "0.1.3",
     description="Python wheel for VisionService C++ bindings",
     package_dir={"": "."},
     packages=find_packages(where="."),
@@ -21,11 +67,7 @@ setup(
             "libvision.so",
         ]
     },
-    install_requires=[
-        "numpy>=1.26.0",
-        "opencv-python>=4.8.0",
-        "pyyaml>=6.0",
-    ],
+    install_requires=[*vision_deps, "pyyaml>=6.0"],
     python_requires=">=3.10",
     distclass=BinaryDistribution,
 )

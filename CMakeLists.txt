@@ -68,7 +68,7 @@ endif()
 
 
 # Eigen + OpenBLAS (SpaceMIT board installs under /opt).
-set(EIGEN_SPACEMIT_DIR "/opt/eigen-spacemit" CACHE PATH "SpaceMIT Eigen prefix")
+set(EIGEN_SPACEMIT_DIR "${CMAKE_SYSROOT}/opt/eigen-spacemit" CACHE PATH "SpaceMIT Eigen prefix")
 set(EIGEN_INCLUDE_DIR "${EIGEN_SPACEMIT_DIR}/include/eigen3")
 if(NOT EXISTS "${EIGEN_INCLUDE_DIR}/Eigen/Dense")
     message(FATAL_ERROR "Eigen not found at ${EIGEN_INCLUDE_DIR}")
@@ -355,6 +355,51 @@ if(BUILD_PYTHON_BINDINGS)
         find_package(pybind11 CONFIG REQUIRED)
 
         pybind11_add_module(_vision_service_cpp "${_pybind_src}")
+        # Keep the SDK selection across reconfiguration without overriding -DBUILD_TARGET.
+        if(NOT "$ENV{BUILD_TARGET}" STREQUAL "")
+            set(VISION_SDK_TARGET "$ENV{BUILD_TARGET}" CACHE INTERNAL "Last SDK target selected by lunch")
+        endif()
+        set(_wheel_target "${BUILD_TARGET}")
+        if(NOT _wheel_target)
+            set(_wheel_target "${VISION_SDK_TARGET}")
+        endif()
+        set(_wheel_env)
+        if(_wheel_target)
+            list(APPEND _wheel_env "BUILD_TARGET=${_wheel_target}")
+        endif()
+        if(CMAKE_CROSSCOMPILING AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+            list(APPEND _wheel_env "_PYTHON_HOST_PLATFORM=linux-${CMAKE_SYSTEM_PROCESSOR}")
+            if(BUILD_PYTHON_WHEEL AND CMAKE_SYSTEM_PROCESSOR STREQUAL "riscv64" AND NOT _wheel_target)
+                message(FATAL_ERROR "Set -DBUILD_TARGET=k1 or -DBUILD_TARGET=k3 for a RISC-V wheel.")
+            endif()
+            # FindPython3 may report the host SOABI during a cross build.
+            if(NOT PYTHON_SOABI AND Python3_SOABI MATCHES "-${CMAKE_SYSTEM_PROCESSOR}-linux-")
+                set(PYTHON_SOABI "${Python3_SOABI}")
+            endif()
+            if(BUILD_PYTHON_WHEEL AND
+               NOT PYTHON_SOABI MATCHES "^cpython-[0-9]+[a-z]*-${CMAKE_SYSTEM_PROCESSOR}-linux-[a-z0-9_]+$")
+                message(FATAL_ERROR
+                    "Set -DPYTHON_SOABI to the target Python SOABI for ${CMAKE_SYSTEM_PROCESSOR} "
+                    "(got '${PYTHON_SOABI}').")
+            endif()
+            if(BUILD_PYTHON_WHEEL)
+                # The wheel tags come from the host interpreter. Only the architecture can differ.
+                execute_process(
+                    COMMAND "${Python3_EXECUTABLE}" -c
+                            "import sysconfig; print('-'.join(sysconfig.get_config_var('SOABI').split('-', 2)[:2]))"
+                    OUTPUT_VARIABLE _wheel_abi OUTPUT_STRIP_TRAILING_WHITESPACE
+                    RESULT_VARIABLE _abi_status
+                )
+                if(NOT _abi_status EQUAL 0 OR NOT PYTHON_SOABI MATCHES "^${_wheel_abi}-")
+                    message(FATAL_ERROR
+                        "Cannot package target ${PYTHON_SOABI} with ${Python3_EXECUTABLE} (${_wheel_abi}). "
+                        "Use a matching Python ABI or set -DBUILD_PYTHON_WHEEL=OFF.")
+                endif()
+            endif()
+            if(PYTHON_SOABI)
+                set_target_properties(_vision_service_cpp PROPERTIES SUFFIX ".${PYTHON_SOABI}.so")
+            endif()
+        endif()
         target_link_libraries(_vision_service_cpp PRIVATE vision)
         target_include_directories(_vision_service_cpp PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/include
@@ -404,7 +449,8 @@ if(BUILD_PYTHON_BINDINGS)
             add_custom_target(python_wheel ${_wheel_all}
                 COMMAND "${CMAKE_COMMAND}" -E env
                         "PYTHON_BIN=${Python3_EXECUTABLE}"
-                        "${_build_wheel_sh}" "${CMAKE_BINARY_DIR}"
+                        ${_wheel_env}
+                        "${_build_wheel_sh}" "${CMAKE_BINARY_DIR}" "$<TARGET_FILE:_vision_service_cpp>"
                 DEPENDS _vision_service_cpp
                 WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/src/python"
                 COMMENT "Building spacemit_vision wheel"

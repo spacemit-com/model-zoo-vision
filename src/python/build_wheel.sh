@@ -3,23 +3,23 @@ set -euo pipefail
 
 WHEEL_ROOT="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$WHEEL_ROOT/../.." && pwd)"
-PYTHON_BIN="${PYTHON_BIN:-python}"
+PYTHON_BIN="${PYTHON_BIN:-python3}"
 AUTO_BUILD_EXT=0
 if [[ "${1:-}" == "--build-ext" ]]; then
   AUTO_BUILD_EXT=1
   shift
 fi
-BUILD_DIR="${1:-$REPO_ROOT/build}"
+BUILD_DIR="${1:-$REPO_ROOT/build-python}"
 
 if [[ "${BUILD_DIR}" == -D* ]]; then
   echo "error: '$BUILD_DIR' looks like a CMake definition, not a build directory."
   echo "usage:"
-  echo "  ./build_wheel.sh                      # use default build dir: $REPO_ROOT/build"
+  echo "  ./build_wheel.sh                      # use default build dir: $REPO_ROOT/build-python"
   echo "  ./build_wheel.sh /path/to/build       # custom build dir"
   echo ""
   echo "build C++ first (repo root):"
-  echo "  cmake -S \"$REPO_ROOT\" -B \"$REPO_ROOT/build\" -DBUILD_PYTHON_BINDINGS=ON"
-  echo "  cmake --build \"$REPO_ROOT/build\" -j"
+  echo "  cmake -S \"$REPO_ROOT\" -B \"$REPO_ROOT/build-python\" -DBUILD_PYTHON_BINDINGS=ON -DBUILD_PYTHON_WHEEL=OFF"
+  echo "  cmake --build \"$REPO_ROOT/build-python\" --target _vision_service_cpp -j"
   exit 2
 fi
 
@@ -49,6 +49,7 @@ if [[ ! -f "$EXT_SO" ]]; then
     echo "[1/4] Extension not found, building extension via root CMake (BUILD_PYTHON_BINDINGS=ON) ..."
     cmake -S "$REPO_ROOT" -B "$BUILD_DIR" \
       -DBUILD_PYTHON_BINDINGS=ON \
+      -DBUILD_PYTHON_WHEEL=OFF \
       -DPython3_EXECUTABLE="$("$PYTHON_BIN" -c 'import sys; print(sys.executable)')"
     cmake --build "$BUILD_DIR" --target _vision_service_cpp -j
     EXT_SO="$(find_extension_so)"
@@ -56,8 +57,8 @@ if [[ ! -f "$EXT_SO" ]]; then
   if [[ ! -f "$EXT_SO" ]]; then
     echo "error: missing $EXT_SO"
     echo "hint: build the extension via root CMake:"
-    echo "    cmake -S \"$REPO_ROOT\" -B \"$BUILD_DIR\" -DBUILD_PYTHON_BINDINGS=ON"
-    echo "    cmake --build \"$BUILD_DIR\" -j"
+    echo "    cmake -S \"$REPO_ROOT\" -B \"$BUILD_DIR\" -DBUILD_PYTHON_BINDINGS=ON -DBUILD_PYTHON_WHEEL=OFF"
+    echo "    cmake --build \"$BUILD_DIR\" --target _vision_service_cpp -j"
     echo "  or let this script do it:"
     echo "    ./build_wheel.sh --build-ext \"$BUILD_DIR\""
     exit 1

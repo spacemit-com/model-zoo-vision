@@ -17,8 +17,8 @@
 
 ### 2.1. 安装依赖
 
-- **编译环境**：CMake 3.10+，C++17；Python 3.12+（可选）。
-- **C++ 依赖**：OpenCV 4（与本工程 `CMakeLists.txt` 中 `find_package` 一致，含 core、imgproc、imgcodecs、highgui、dnn）、`/opt/eigen-spacemit`、`/opt/openblas-spacemit`、spacemit-ort、yaml-cpp。路径可通过 `OpenCV_DIR`、`SPACEMIT_DIR`、`EIGEN_SPACEMIT_DIR`、`OPENBLAS_DIR` 等在 CMake 中设置。
+- **编译环境**：CMake 3.18+，C++17；Python 3.12+（可选）。
+- **C++ 依赖**：OpenCV 4 / 5（含 core、imgproc、imgcodecs、highgui、dnn）、`/opt/eigen-spacemit`、`/opt/openblas-spacemit`、spacemit-ort、yaml-cpp。路径可通过 `OpenCV_DIR`、`SPACEMIT_DIR`、`EIGEN_SPACEMIT_DIR`、`OPENBLAS_DIR` 等在 CMake 中设置。
 - **Python 依赖**（跑示例 / 使用 wheel）：NumPy、OpenCV；打 wheel 时需 `pybind11`、`build`（见下方命令）。
 
 ```bash
@@ -30,45 +30,51 @@ sudo apt-get install -y python3-spacemit-ort opencv-spacemit spacemit-onnxruntim
 
 安装后 Eigen / OpenBLAS 默认位于 `/opt/eigen-spacemit`、`/opt/openblas-spacemit`（与 `CMakeLists.txt` 一致）。
 
-**K1（Bianbu 2.3）**
+**K1 / K3 Python 环境（可选，纯 C++ 用户可跳过）**
 
-K1 的 Vision Python 接口使用 `numpy>=1.26,<2` 和系统提供的 `opencv-spacemit`。在 SDK 中执行 `mm` 生成 wheel 后，在 Vision 目录创建虚拟环境。
+两种板型均使用系统 `opencv-spacemit`，无需安装 PyPI `opencv-python`。
 
-安装时将示例文件名替换为本次 `mm` 生成的带 `+k1` 的 wheel 文件名。以下以 CPython 3.12 为例。
+- K1（Bianbu 2.3）：NumPy `>=1.26,<2`，wheel 带 `+k1`。
+- K3（Bianbu 4.0）：NumPy `>=1.26`，wheel 带 `+k3`。
+
+仅 K3 使用 `opencv-spacemit 5.0.0-1bb1` 时需补装 Ogre（该版本 deb 缺少运行时依赖声明）：
 
 ```bash
-sudo apt install python3-venv python3-numpy python3-yaml
+sudo apt install libogre1.12.10t64
+```
+
+在 Vision 组件根目录执行：
+
+```bash
+sudo apt install python3-dev python3-pybind11 python3-build python3-setuptools python3-wheel \
+    python3-venv python3-numpy python3-yaml
+
+# Python 按需构建，独立于普通 mm 的 C++ 安装产物；编译不需要虚拟环境。
+cmake -S . -B build-python -DCMAKE_BUILD_TYPE=Release \
+    -DBUILD_PYTHON_BINDINGS=ON -DBUILD_PYTHON_WHEEL=ON -DPython3_EXECUTABLE=/usr/bin/python3
+cmake --build build-python --target python_wheel -j4
+
+# 安装和运行时使用虚拟环境。
 python3 -m venv --system-site-packages .venv
 source .venv/bin/activate
-pyver=$(python3 -E -c 'import sys; print("%d.%d" % sys.version_info[:2])')
-echo "/opt/opencv-spacemit/lib/python${pyver}/dist-packages" > ".venv/lib/python${pyver}/site-packages/vision_k1.pth"
-python3 -E -m pip install src/python/dist/spacemit_vision-0.1.3+k1-cp312-cp312-linux_riscv64.whl
-python3 -E -c 'import numpy, cv2; print(numpy.__version__, numpy.__file__, cv2.__file__)'
+pyver=$(python3 -Es -c 'import sys; print("%d.%d" % sys.version_info[:2])')
+# 优先使用板载 OpenCV，避免其他已安装的 cv2 抢占。
+echo "import sys; sys.path.insert(0, '/opt/opencv-spacemit/lib/python${pyver}/dist-packages')" > ".venv/lib/python${pyver}/site-packages/vision_opencv.pth"
+python3 -Es -c 'import cv2, numpy; assert cv2.__file__.startswith("/opt/opencv-spacemit/"); print(cv2.__version__, cv2.__file__, numpy.__version__)'
+# 根据板型及 Python 版本选择本次生成的 wheel（以下为 K3 示例）。
+python3 -m pip install --force-reinstall --no-deps src/python/dist/spacemit_vision-0.1.3+k3-cp314-cp314-linux_riscv64.whl
+# K1（Python 3.12）改用 spacemit_vision-0.1.3+k1-cp312-cp312-linux_riscv64.whl
+python3 -Es -c 'from spacemit_vision import extension_available; assert extension_available(); print("ok")'
 ```
 
-如果 `PYTHONPATH` 中还有其他版本的 NumPy，运行示例时也使用 `python3 -E`。
-
-**其他环境**
-
-Python 接口由 `spacemit_vision` wheel 提供（C++ `VisionService` 绑定）。
-`BUILD_PYTHON_BINDINGS` / `BUILD_PYTHON_WHEEL` 默认均为 ON，一条构建命令即可编译并打出 wheel
-（需在目标解释器上安装 `pybind11`，如开发板 python3.14）：
-
-```bash
-# 1) 一步到位：编译 C++ 核心 + Python 扩展 + 打包 wheel
-python3 -m pip install -U pybind11 build setuptools wheel
-cmake -S . -B build && cmake --build build -j        # whl 产出在 src/python/dist/
-
-# 2) 安装并自检，文件名以本次构建输出为准
-python3 -m pip install --force-reinstall src/python/dist/spacemit_vision-0.1.3-cp314-cp314-linux_riscv64.whl
-python3 -c "from spacemit_vision import VisionServiceNative; print('ok')"
-```
+如果 `PYTHONPATH` 中存在其他版本的 NumPy，建议使用 `python3 -E` 运行示例，避免版本冲突。
+K1 建议使用 Bianbu 2.3.5 或更新版本；旧镜像若无法安装 `python3-venv`，且系统已有 pip，可用 `python3 -m venv --system-site-packages --without-pip .venv` 创建环境。
 
 SDK 通过 `lunch` 选择目标，交叉编译时自动传入目标 Python 的 SOABI。直接用 CMake 交叉编译 RISC-V wheel 时，指定 `-DBUILD_TARGET=k1` 或 `-DBUILD_TARGET=k3`。显式指定的板型优先于 SDK 环境变量。
 
 交叉编译 Linux wheel 时，如果工具链未提供目标 SOABI，在目标系统上执行 `python3 -c 'import sysconfig; print(sysconfig.get_config_var("SOABI"))'`，将输出作为 `-DPYTHON_SOABI=<目标 SOABI>` 传给 CMake。打包解释器与目标扩展须使用相同的 CPython 版本和 ABI。
 
-如需仅编扩展不打包：`-DBUILD_PYTHON_WHEEL=OFF`；纯 C++：`-DBUILD_PYTHON_BINDINGS=OFF`。
+仅编译扩展时设置 `-DBUILD_PYTHON_BINDINGS=ON -DBUILD_PYTHON_WHEEL=OFF`。普通 C++ 构建不生成 wheel；已有旧构建目录须重新配置 `-DBUILD_PYTHON_BINDINGS=OFF -DBUILD_PYTHON_WHEEL=OFF`，以清除原 ON 配置的影响。
 
 #### MPP 与 V2D
 
@@ -177,13 +183,13 @@ cd components/model_zoo/vision
 mm
 ```
 
-构建产物会安装到 `output/staging`。
+构建产物会安装到 `output/staging`，默认仅构建 C++。Python 示例所需 wheel 按 [2.1](#21-安装依赖) 单独构建和安装；已有 SDK 构建缓存若开启了 Python，可执行 `mm -DBUILD_PYTHON_BINDINGS=OFF -DBUILD_PYTHON_WHEEL=OFF` 恢复纯 C++ 构建。
 
 **运行**：运行前在 SDK 根目录执行 `source build/envsetup.sh`，使 PATH 与库路径指向 `output/staging`，然后可执行：
 
 **Python 示例（以 YOLOv8 为例）：**
 
-> 运行 Python 示例前需先安装 `spacemit_vision` wheel（见 [2.1](#21-安装依赖)）；
+> 运行 Python 示例前需先安装 `spacemit_vision` wheel 并激活准备好的 Python 环境（见 [2.1](#21-安装依赖)）；
 > 示例通过 `from spacemit_vision import VisionServiceNative` 调用 C++ 推理接口。
 
 ```bash
@@ -205,7 +211,7 @@ yolov8 config/yolov8.yaml --image /path/to/image.jpg
 
 **Python 示例（以 YOLOv8 为例）：**
 
-> 同样需先安装 `spacemit_vision` wheel（见 [2.1](#21-安装依赖)）。
+> 同样需先安装 `spacemit_vision` wheel 并激活准备好的 Python 环境（见 [2.1](#21-安装依赖)）。
 
 ```bash
 cd examples/yolov8/python
@@ -275,8 +281,8 @@ target_link_libraries(your_app PRIVATE
 | `SPACEMIT_DIR` | SpaceMIT 运行时/头文件根目录 |
 | `BUILD_EXAMPLES` | 是否构建示例（默认 ON） |
 | `BUILD_TESTS` | 是否构建测试与 `vision_infer_benchmark`（默认 ON） |
-| `BUILD_PYTHON_BINDINGS` | 是否编译 Python 扩展 `_vision_service_cpp`（默认 ON；无 pybind11 时跳过） |
-| `BUILD_PYTHON_WHEEL` | 默认构建时是否打包 `spacemit_vision` wheel（默认 ON；依赖 `BUILD_PYTHON_BINDINGS` 与 `python -m build`） |
+| `BUILD_PYTHON_BINDINGS` | 是否编译 Python 扩展 `_vision_service_cpp`（默认 OFF） |
+| `BUILD_PYTHON_WHEEL` | 是否将 `spacemit_vision` wheel 打包加入常规构建目标（默认 OFF；依赖 `BUILD_PYTHON_BINDINGS=ON` 与 `python -m build`） |
 
 ### 3.2. API 使用与 CMake 集成
 
@@ -351,7 +357,7 @@ score = VisionServiceNative.embedding_similarity(image_emb, text_emb)
 ## 4. 常见问题
 
 1. **Python 导入报错 `No module named 'spacemit_vision'`**  
-   请按 [2.1](#21-安装依赖) 选择对应平台的 wheel 并安装。
+   请按 [2.1](#21-安装依赖) 构建并安装与板型、Python 版本匹配的 wheel。
 
 2. **模型文件未找到**  
    运行 `examples/<model>/scripts/download_models.sh` 将模型下载到 `~/.cache/models/vision/<type>/`，详见 2.2。

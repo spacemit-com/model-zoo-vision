@@ -3,9 +3,9 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # 构建并安装 wheel 扩展:
-#   cmake -S . -B build && cmake --build build -j        # 仓库根，编出扩展
-#   cd src/python && ./build_wheel.sh                     # 打包 wheel
-#   pip install --force-reinstall dist/spacemit_vision-*.whl
+#   cmake -S . -B build-python -DBUILD_PYTHON_BINDINGS=ON -DBUILD_PYTHON_WHEEL=ON
+#   cmake --build build-python --target python_wheel -j4
+#   安装 src/python/dist/ 中与当前板型、Python 版本匹配的 wheel，见 README 2.1。
 #
 # 运行本示例（仓库根为当前目录，需先安装 wheel）:
 #   python3 src/python/examples/example_minimal.py

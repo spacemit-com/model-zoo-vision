@@ -4,10 +4,10 @@
 """CLI: C++ VisionService from Python.
 
 Build & install wheel::
-    pip install pybind11 build setuptools wheel
-    cmake -S . -B build && cmake --build build -j        # 仓库根，编出扩展
-    cd src/python && ./build_wheel.sh                     # 打包 wheel
-    pip install --force-reinstall dist/spacemit_vision-*.whl
+    cmake -S . -B build-python -DBUILD_PYTHON_BINDINGS=ON -DBUILD_PYTHON_WHEEL=ON
+    cmake --build build-python --target python_wheel -j4
+
+Install the matching wheel from src/python/dist/ as described in README 2.1.
 
 Run from repo root (after installing the wheel)::
     python3 src/python/examples/example_infer_image.py --config examples/yolov8/config/yolov8.yaml
@@ -35,8 +35,9 @@ def main() -> int:
 
     try:
         import cv2
-    except ImportError:
-        print("opencv-python is required.", file=sys.stderr)
+    except ImportError as e:
+        print(f"Cannot import OpenCV (cv2): {e}", file=sys.stderr)
+        print("On K1/K3, check system opencv-spacemit and the Python environment in README 2.1.", file=sys.stderr)
         return 2
 
     try:

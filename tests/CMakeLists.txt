@@ -256,6 +256,24 @@ add_test(
         -P ${VISION_ROOT}/tests/cmake/opencl_optional_build_test.cmake
 )
 
+set(_python_test_args)
+if(Python3_EXECUTABLE)
+    list(APPEND _python_test_args "-DPython3_EXECUTABLE=${Python3_EXECUTABLE}")
+endif()
+add_test(
+    NAME vision_python_optional_build
+    COMMAND
+        ${CMAKE_COMMAND}
+        -DVISION_SOURCE_DIR=${VISION_ROOT}
+        -DTEST_OUTPUT_DIR=${CMAKE_CURRENT_BINARY_DIR}/python_optional_build
+        -DOpenCV_DIR=${OpenCV_DIR}
+        -DSPACEMIT_DIR=${SPACEMIT_DIR}
+        -DEIGEN_SPACEMIT_DIR=${EIGEN_SPACEMIT_DIR}
+        -DOPENBLAS_DIR=${OPENBLAS_DIR}
+        ${_python_test_args}
+        -P ${VISION_ROOT}/tests/cmake/python_optional_build_test.cmake
+)
+
 if(VISION_WITH_OPENCL)
     configure_vision_cpp_test(
         vision_opencl_image_preprocess_golden_test

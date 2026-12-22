@@ -77,7 +77,7 @@ vision_common::ActionResult StgcnActionRecognizer::predict(const float* pts,
 
     const int T = kSequenceLength;
     const int V = kNumKeypoints;
-    const int C = 3;
+    const int C = kKeypointChannels;
     const int V_plus = V + 1;  // 14 after adding center
 
     float width = static_cast<float>(image_width);
@@ -181,7 +181,11 @@ std::vector<vision_core::InferIntent> StgcnActionRecognizer::supported_intents()
 }
 
 size_t StgcnActionRecognizer::expected_sequence_size() const {
-    return static_cast<size_t>(kSequenceLength) * kNumKeypoints * 3;
+    return static_cast<size_t>(kSequenceLength) * kNumKeypoints * kKeypointChannels;
+}
+
+std::vector<int> StgcnActionRecognizer::expected_sequence_shape() const {
+    return {kSequenceLength, kNumKeypoints, kKeypointChannels};
 }
 
 std::vector<std::string> StgcnActionRecognizer::get_sequence_class_names() const {
@@ -190,7 +194,8 @@ std::vector<std::string> StgcnActionRecognizer::get_sequence_class_names() const
 
 vision_core::InferResponse StgcnActionRecognizer::RunImpl(const vision_core::InferRequest& request) {
     const auto& sequence_input = std::get<vision_core::SequenceInput>(request.input);
-    const size_t expected = static_cast<size_t>(kSequenceLength * kNumKeypoints * 3);
+    constexpr size_t expected =
+        static_cast<size_t>(kSequenceLength) * kNumKeypoints * kKeypointChannels;
     if (sequence_input.pts.size() != expected) {
         vision_core::InferResponse response;
         response.ok = false;

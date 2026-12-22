@@ -53,6 +53,20 @@ std::vector<ComponentTimingAverage> ComponentTimingAccumulator::Averages(
     return averages;
 }
 
+double OtherTimingMs(
+    double avg_infer_ms,
+    double avg_preprocess_ms,
+    double avg_model_infer_ms,
+    double avg_postprocess_ms,
+    double avg_detect_ms,
+    double avg_track_ms) {
+    // Trackers with a detector time association separately. Single-object
+    // trackers report their full pipeline in track_ms, overlapping the stages.
+    const double association_ms = avg_detect_ms > 0.0 ? avg_track_ms : 0.0;
+    return avg_infer_ms - avg_preprocess_ms - avg_model_infer_ms -
+        avg_postprocess_ms - association_ms;
+}
+
 void PrintBenchmarkTimingSummary(
     std::ostream& out,
     double avg_preprocess_ms,
@@ -66,9 +80,15 @@ void PrintBenchmarkTimingSummary(
         << "Avg postprocess: " << avg_postprocess_ms << " ms\n";
     if (is_tracking) {
         out << "Avg detect: " << avg_detect_ms << " ms\n"
-            << "Avg track: " << avg_track_ms << " ms\n"
-            << "Tracking timing note: Avg detect is the full detector pipeline; "
-            << "detector.infer is ONNX only.\n";
+            << "Avg track: " << avg_track_ms << " ms\n";
+        if (avg_detect_ms > 0.0) {
+            out << "Tracking timing note: Avg detect is the full detector "
+                << "pipeline. detector.infer is ONNX only. "
+                << "Avg track covers association and track updates.\n";
+        } else {
+            out << "Tracking timing note: Avg track covers the full tracker "
+                << "pipeline and overlaps the individual stage timings.\n";
+        }
     }
 }
 

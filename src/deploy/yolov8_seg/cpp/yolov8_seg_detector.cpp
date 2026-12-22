@@ -250,10 +250,13 @@ YOLOv8SegDetector::segment_input(
     vision_common::SegmentationResultList results = postprocess_impl(
         outputs, prepared.geometry(), use_conf, use_iou, max_det, use_mask);
     const auto t_post1 = std::chrono::steady_clock::now();
-    set_runtime_postprocess_ms(std::chrono::duration<double, std::milli>(t_post1 - t_post0).count());
-
+    outputs.clear();
     const auto t1 = std::chrono::steady_clock::now();
+    set_runtime_postprocess_ms(
+        std::chrono::duration<double, std::milli>(t_post1 - t_post0).count());
     set_runtime_total_ms(std::chrono::duration<double, std::milli>(t1 - t0).count());
+    add_runtime_component_timing(
+        "output.release", std::chrono::duration<double, std::milli>(t1 - t_post1).count());
 
     return results;
 }
@@ -651,7 +654,9 @@ std::vector<std::shared_ptr<cv::Mat>> YOLOv8SegDetector::_process_masks(
     }
     Eigen::Map<const RowMatrixXf> proto_mat(protos, mask_dim, proto_size);
     Eigen::Map<RowMatrixXf> raw_mat(raw_masks.data(), num_masks, proto_size);
+    const auto gemm_begin = std::chrono::steady_clock::now();
     raw_mat.noalias() = coeff_mat * proto_mat;
+    const auto gemm_end = std::chrono::steady_clock::now();
     std::vector<std::shared_ptr<cv::Mat>> masks;
     masks.reserve(results.size());
     for (size_t i = 0; i < results.size(); ++i) {
@@ -659,6 +664,14 @@ std::vector<std::shared_ptr<cv::Mat>> YOLOv8SegDetector::_process_masks(
         masks.push_back(std::make_shared<cv::Mat>(vision_common::restore_instance_mask(
             logits, results[i].bbox, geometry, mask_threshold)));
     }
+    const auto restore_end = std::chrono::steady_clock::now();
+    add_runtime_component_timing(
+        "yolov8_seg.mask.gemm",
+        std::chrono::duration<double, std::milli>(gemm_end - gemm_begin).count());
+    add_runtime_component_timing(
+        "yolov8_seg.mask.restore",
+        std::chrono::duration<double, std::milli>(restore_end - gemm_end).count(),
+        results.size());
     return masks;
 }
 

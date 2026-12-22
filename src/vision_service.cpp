@@ -830,6 +830,12 @@ bool VisionService::SupportsDraw() const {
             impl_->model->supports_capability(vision_core::ModelCapability::kDraw);
 }
 
+std::vector<int> VisionService::GetExpectedSequenceShape() const {
+    return impl_ && impl_->model
+        ? impl_->model->expected_sequence_shape()
+        : std::vector<int>{};
+}
+
 void VisionService::SetTimingOptions(const VisionServiceTimingOptions& options) {
     if (impl_ == nullptr) {
         return;

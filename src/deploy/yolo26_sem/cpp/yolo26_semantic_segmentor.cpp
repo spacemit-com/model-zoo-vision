@@ -378,6 +378,8 @@ YOLO26SemanticSegmentor::segment(
         split_semantic_masks(label_map);
     const auto postprocess_end =
         std::chrono::steady_clock::now();
+    outputs.clear();
+    const auto outputs_released = std::chrono::steady_clock::now();
 
     set_runtime_preprocess_ms(
         elapsed_ms(preprocess_begin, preprocess_end));
@@ -386,7 +388,9 @@ YOLO26SemanticSegmentor::segment(
     set_runtime_postprocess_ms(
         elapsed_ms(postprocess_begin, postprocess_end));
     set_runtime_total_ms(
-        elapsed_ms(total_begin, postprocess_end));
+        elapsed_ms(total_begin, outputs_released));
+    add_runtime_component_timing(
+        "output.release", elapsed_ms(postprocess_end, outputs_released));
     return results;
 }
 

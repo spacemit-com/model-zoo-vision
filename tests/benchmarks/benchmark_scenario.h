@@ -18,11 +18,12 @@ namespace vision_benchmark {
 struct ScenarioOverrides {
     std::string input_path;
     std::string input_path2;
+    std::string text;
+    bool include_feature_extraction = false;
 };
 
-// Supplies task-correct requests to the generic benchmark runner. Expensive
-// preparation (image decoding, feature extraction, video decoding and tracker
-// initialization) is deliberately kept outside each timed Infer() call.
+// Supplies task-correct requests and runs the selected workload. Input decoding
+// and tracker initialization are outside the timed workload.
 class BenchmarkScenario {
 public:
     virtual ~BenchmarkScenario() = default;
@@ -39,9 +40,22 @@ public:
     virtual bool NextRequest(VisionServiceRequest *request,
                             std::string *error) = 0;
 
+    virtual VisionServiceStatus Infer(
+        VisionService &service, const VisionServiceRequest &request,
+        VisionServiceResponse *response) {
+        return service.Infer(request, response);
+    }
+
+    // Some workloads run additional models before the main service.
+    virtual void AddAuxiliaryTiming(VisionServiceTiming &,
+                                    VisionServiceProfile &) const {}
+
     // Image corresponding to the most recently prepared request. It is used
     // only for separately reported Draw() timing.
     virtual const cv::Mat &draw_image() const = 0;
+
+    // Optional second image for embedding similarity after the timed runs.
+    virtual const cv::Mat *comparison_image() const { return nullptr; }
 };
 
 // Reads the optional top-level `benchmark.scenario` declaration and builds a

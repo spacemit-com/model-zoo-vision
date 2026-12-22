@@ -6,7 +6,10 @@
 #include "benchmark_scenario.h"
 
 #include <cmath>
+#include <limits>
+#include <memory>
 #include <stdexcept>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -51,10 +54,10 @@ class ImageScenario final : public BenchmarkScenario {
 public:
     ImageScenario(std::string path, cv::Mat image,
                     std::vector<cv::Point2f> point_coords,
-                    std::vector<int> point_labels)
+                    std::vector<int> point_labels, cv::Mat comparison)
         : path_(std::move(path)), image_(std::move(image)),
             point_coords_(std::move(point_coords)),
-            point_labels_(std::move(point_labels)) {}
+            point_labels_(std::move(point_labels)), comparison_(std::move(comparison)) {}
 
     const char *name() const override {
         return point_coords_.empty() ? "image" : "prompt_segmentation";
@@ -84,13 +87,177 @@ public:
     }
 
     const cv::Mat &draw_image() const override { return image_; }
+    const cv::Mat *comparison_image() const override {
+        return comparison_.empty() ? nullptr : &comparison_;
+    }
 
 private:
     std::string path_;
     cv::Mat image_;
     std::vector<cv::Point2f> point_coords_;
     std::vector<int> point_labels_;
+    cv::Mat comparison_;
 };
+
+class TextScenario final : public BenchmarkScenario {
+public:
+    explicit TextScenario(std::string text) : text_(std::move(text)) {}
+
+    const char *name() const override { return "text_encoding"; }
+    std::string input_description() const override {
+        return "text (" + std::to_string(text_.size()) + " bytes)";
+    }
+    const char *measured_scope() const override {
+        return "one EncodeText() request including tokenization and embedding "
+                "normalization";
+    }
+
+    bool Initialize(VisionService *, std::string *) override { return true; }
+
+    bool NextRequest(VisionServiceRequest *request,
+                    std::string *error) override {
+        if (request == nullptr) {
+            return SetError(error, "request must not be null");
+        }
+        *request = VisionServiceRequest{};
+        return true;
+    }
+
+    VisionServiceStatus Infer(
+        VisionService &service,
+        const VisionServiceRequest &,
+        VisionServiceResponse *response) override {
+        response->results.clear();
+        response->error_message.clear();
+        vision::Embedding result;
+        const auto status = service.EncodeText(text_, &result.embedding);
+        response->ok = status == VISION_SERVICE_OK;
+        if (response->ok) {
+            response->results.emplace_back(std::move(result));
+        }
+        return status;
+    }
+
+    const cv::Mat &draw_image() const override { return empty_; }
+
+private:
+    std::string text_;
+    cv::Mat empty_;
+};
+
+class SequenceScenario final : public BenchmarkScenario {
+public:
+    SequenceScenario(std::string description, std::vector<float> values,
+                    cv::Size image_size)
+        : description_(std::move(description)), values_(std::move(values)),
+            image_size_(image_size) {}
+
+    const char *name() const override { return "sequence"; }
+    std::string input_description() const override { return description_; }
+    const char *measured_scope() const override {
+        return "one sequence Infer() with prepared synthetic input. "
+                "Upstream feature extraction and sequence assembly are "
+                "excluded.";
+    }
+
+    bool Initialize(VisionService *, std::string *) override { return true; }
+
+    bool NextRequest(VisionServiceRequest *request,
+                    std::string *error) override {
+        if (request == nullptr) {
+            return SetError(error, "request must not be null");
+        }
+        *request = VisionServiceRequest{};
+        request->sequence_pts = values_.data();
+        request->sequence_count = static_cast<int>(values_.size());
+        request->sequence_width = image_size_.width;
+        request->sequence_height = image_size_.height;
+        return true;
+    }
+
+    const cv::Mat &draw_image() const override { return empty_; }
+
+private:
+    std::string description_;
+    std::vector<float> values_;
+    cv::Size image_size_;
+    cv::Mat empty_;
+};
+
+std::unique_ptr<BenchmarkScenario> CreateSequenceScenario(
+    const YAML::Node &benchmark, const std::vector<int> &expected_shape, std::string *error) {
+    if (expected_shape.empty()) {
+        SetError(error, "model does not declare a sequence input shape");
+        return nullptr;
+    }
+    const YAML::Node shape = benchmark["sequence_shape"];
+    if (!shape || !shape.IsSequence() ||
+        (shape.size() != 2 && shape.size() != 3)) {
+        SetError(error, "benchmark.sequence_shape must be [frames, features] "
+                        "or [frames, keypoints, 3]");
+        return nullptr;
+    }
+    const auto dimensions = shape.as<std::vector<int>>();
+    const bool keypoints = dimensions.size() == 3;
+    const int frames = dimensions[0];
+    const int items = dimensions[1];
+    const int channels = keypoints ? dimensions[2] : 1;
+    if (frames <= 0 || items <= 0 || (keypoints && channels != 3) ||
+        items > std::numeric_limits<int>::max() / frames / channels) {
+        SetError(error, "invalid benchmark.sequence_shape");
+        return nullptr;
+    }
+    if (dimensions != expected_shape) {
+        YAML::Emitter expected;
+        expected << YAML::Flow << expected_shape;
+        SetError(error, std::string("benchmark.sequence_shape must match model input shape ") +
+                        expected.c_str());
+        return nullptr;
+    }
+    const auto count = static_cast<std::size_t>(frames) * items * channels;
+
+    cv::Size image_size;
+    const YAML::Node size = benchmark["sequence_image_size"];
+    if (keypoints) {
+        if (!size || !size.IsSequence() || size.size() != 2) {
+            SetError(error, "keypoints require benchmark.sequence_image_size "
+                            "[width, height]");
+            return nullptr;
+        }
+        image_size = {size[0].as<int>(), size[1].as<int>()};
+        if (image_size.width <= 0 || image_size.height <= 0) {
+            SetError(error, "benchmark.sequence_image_size must be positive");
+            return nullptr;
+        }
+    }
+
+    std::vector<float> values;
+    values.reserve(count);
+    for (int frame = 0; frame < frames; ++frame) {
+        for (int item = 0; item < items; ++item) {
+            const int pattern = (frame % 17 + item % 17) % 17;
+            if (keypoints) {
+                values.push_back(image_size.width * (0.2F + 0.03F * pattern));
+                values.push_back(
+                    image_size.height * (0.3F + 0.04F * (item % 13)));
+                values.push_back(0.9F);
+            } else {
+                values.push_back(static_cast<float>(pattern - 8) * 0.025F);
+            }
+        }
+    }
+    std::string description =
+        "synthetic " + std::to_string(frames) + "x" + std::to_string(items);
+    if (keypoints) {
+        description += "x3 keypoints, source " +
+                        std::to_string(image_size.width) + "x" +
+                        std::to_string(image_size.height);
+    } else {
+        description += " features";
+    }
+    return std::make_unique<SequenceScenario>(
+        std::move(description), std::move(values), image_size);
+}
 
 class StereoScenario final : public BenchmarkScenario {
 public:
@@ -131,6 +298,16 @@ private:
     cv::Mat right_;
 };
 
+bool ExtractFeatures(VisionService *extractor, const cv::Mat &image,
+                    vision::LocalFeatures *features, std::string *error);
+
+void AddStageTimings(VisionServiceTiming &total, const VisionServiceTiming &timing) {
+    total.preprocess_ms += timing.preprocess_ms;
+    total.model_infer_ms += timing.model_infer_ms;
+    total.postprocess_ms += timing.postprocess_ms;
+    total.infer_ms += timing.infer_ms;
+}
+
 class FeatureMatchingScenario final : public BenchmarkScenario {
 public:
     FeatureMatchingScenario(std::string image_path1, std::string image_path2,
@@ -140,18 +317,35 @@ public:
             image_path2_(std::move(image_path2)),
             features1_(std::move(features1)), features2_(std::move(features2)) {}
 
-    const char *name() const override { return "feature_matching"; }
+    FeatureMatchingScenario(std::string image_path1, std::string image_path2,
+                            cv::Mat image1, cv::Mat image2,
+                            std::unique_ptr<VisionService> extractor)
+        : image_path1_(std::move(image_path1)), image_path2_(std::move(image_path2)),
+            image1_(std::move(image1)), image2_(std::move(image2)),
+            extractor_(std::move(extractor)) {}
+
+    const char *name() const override {
+        return extractor_ ? "feature_matching_pipeline" : "feature_matching";
+    }
 
     std::string input_description() const override {
         return PairDescription(image_path1_, image_path2_);
     }
 
     const char *measured_scope() const override {
-        return "matcher Infer() only; feature extraction and image decoding "
-                "excluded";
+        return extractor_
+            ? "feature extraction for both images followed by matcher Infer(). "
+                "Image decoding is excluded."
+            : "matcher Infer() only. Feature extraction and image decoding "
+                "are excluded.";
     }
 
-    bool Initialize(VisionService *, std::string *) override { return true; }
+    bool Initialize(VisionService *, std::string *) override {
+        if (extractor_) {
+            extractor_->SetTimingOptions({true, false});
+        }
+        return true;
+    }
 
     bool NextRequest(VisionServiceRequest *request,
                     std::string *error) override {
@@ -164,13 +358,58 @@ public:
         return true;
     }
 
+    VisionServiceStatus Infer(
+        VisionService &service,
+        const VisionServiceRequest &request,
+        VisionServiceResponse *response) override {
+        if (extractor_) {
+            extractor_timing_ = {};
+            extractor_profile_.components.clear();
+            std::string error;
+            if (!Extract(image1_, features1_, &error) ||
+                !Extract(image2_, features2_, &error)) {
+                *response = VisionServiceResponse{};
+                response->ok = false;
+                response->error_message = std::move(error);
+                return VISION_SERVICE_INFER_FAILED;
+            }
+        }
+        return service.Infer(request, response);
+    }
+
+    void AddAuxiliaryTiming(VisionServiceTiming &timing,
+                            VisionServiceProfile &profile) const override {
+        if (!extractor_) return;
+        AddStageTimings(timing, extractor_timing_);
+        profile.components.insert(profile.components.end(),
+            extractor_profile_.components.begin(), extractor_profile_.components.end());
+    }
+
     const cv::Mat &draw_image() const override { return empty_; }
 
 private:
+    bool Extract(const cv::Mat &image, vision::LocalFeatures &features, std::string *error) {
+        if (!ExtractFeatures(extractor_.get(), image, &features, error)) {
+            return false;
+        }
+        AddStageTimings(extractor_timing_, extractor_->GetLastTiming());
+        auto profile = extractor_->GetLastProfile();
+        for (auto &component : profile.components) {
+            component.name.insert(0, "extractor.");
+            extractor_profile_.components.push_back(std::move(component));
+        }
+        return true;
+    }
+
     std::string image_path1_;
     std::string image_path2_;
     vision::LocalFeatures features1_;
     vision::LocalFeatures features2_;
+    cv::Mat image1_;
+    cv::Mat image2_;
+    std::unique_ptr<VisionService> extractor_;
+    VisionServiceTiming extractor_timing_;
+    VisionServiceProfile extractor_profile_;
     cv::Mat empty_;
 };
 
@@ -252,13 +491,13 @@ bool ExtractFeatures(VisionService *extractor, const cv::Mat &image,
         return SetError(
             error, "feature extractor returned an unexpected result count");
     }
-    const auto *value =
+    auto *value =
         std::get_if<vision::LocalFeatures>(&response.results.front());
     if (value == nullptr) {
         return SetError(error,
                         "feature extractor did not return LocalFeatures");
     }
-    *features = *value;
+    *features = std::move(*value);
     return true;
 }
 
@@ -330,6 +569,23 @@ CreateBenchmarkScenario(const std::string &config_path,
             scenario = benchmark["scenario"].as<std::string>();
         }
 
+        if (!overrides.text.empty()) {
+            if (scenario != "image") {
+                SetError(error, "--text requires a text-capable image model config");
+                return nullptr;
+            }
+            return std::make_unique<TextScenario>(overrides.text);
+        }
+        if (overrides.include_feature_extraction && scenario != "feature_matching") {
+            SetError(error, "--include-feature-extraction requires feature_matching");
+            return nullptr;
+        }
+        if (!overrides.input_path2.empty() && scenario != "image" &&
+            scenario != "stereo" && scenario != "feature_matching") {
+            SetError(error, "--image2 requires stereo, feature matching or image embedding");
+            return nullptr;
+        }
+
         if (scenario == "image" || scenario == "prompt_segmentation") {
             std::string path = overrides.input_path;
             if (path.empty()) {
@@ -337,6 +593,9 @@ CreateBenchmarkScenario(const std::string &config_path,
             }
             if (path.empty()) {
                 path = ConfigPath(service, "test_image1");
+            }
+            if (path.empty() && scenario == "image") {
+                path = ConfigPath(service, "test_query");
             }
             cv::Mat image;
             if (!LoadImage(path, "input image", &image, error)) {
@@ -348,9 +607,24 @@ CreateBenchmarkScenario(const std::string &config_path,
                 !ParsePrompt(benchmark, &coords, &labels, error)) {
                 return nullptr;
             }
+            cv::Mat comparison;
+            if (!overrides.input_path2.empty() &&
+                !LoadImage(overrides.input_path2, "comparison image", &comparison, error)) {
+                return nullptr;
+            }
             return std::make_unique<ImageScenario>(
                 std::move(path), std::move(image), std::move(coords),
-                std::move(labels));
+                std::move(labels), std::move(comparison));
+        }
+
+        if (scenario == "sequence") {
+            if (!overrides.input_path.empty()) {
+                SetError(error, "sequence benchmarks use the configured shape "
+                                "and do not accept image overrides");
+                return nullptr;
+            }
+            return CreateSequenceScenario(
+                benchmark, service->GetExpectedSequenceShape(), error);
         }
 
         if (scenario == "stereo") {
@@ -401,6 +675,11 @@ CreateBenchmarkScenario(const std::string &config_path,
                 SetError(error, "could not create feature extractor: " +
                                     VisionService::LastCreateError());
                 return nullptr;
+            }
+            if (overrides.include_feature_extraction) {
+                return std::make_unique<FeatureMatchingScenario>(
+                    image_path1, image_path2, std::move(image1),
+                    std::move(image2), std::move(extractor));
             }
             vision::LocalFeatures features1;
             vision::LocalFeatures features2;

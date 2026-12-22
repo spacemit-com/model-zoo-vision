@@ -463,6 +463,12 @@ public:
     bool SupportsDraw() const;
 
     /**
+     * @brief Shape of the caller's raw sequence, before model preprocessing.
+     * Returns an empty vector for models without sequence input.
+     */
+    std::vector<int> GetExpectedSequenceShape() const;
+
+    /**
      * @brief Release model resources
      * @thread_safety NOT thread-safe. Do not call while inference is running.
      */

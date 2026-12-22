@@ -2,6 +2,10 @@
 model_path: ~/.cache/models/vision/stgcn/stgcn.dynq.onnx
 class: deploy.stgcn.StgcnActionRecognizer
 label_file_path: assets/labels/stgcn.txt
+benchmark:
+  scenario: sequence
+  sequence_shape: [30, 13, 3]
+  sequence_image_size: [640, 480]
 default_params:
   num_threads: 2
   providers:

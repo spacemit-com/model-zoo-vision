@@ -3,6 +3,9 @@
 # The 10-frame feature window is maintained by the application layer.
 model_path: ~/.cache/models/vision/emotion/emotion_lstm_affwild2_final.q.onnx
 class: deploy.emotion_lstm.EmotionLstm
+benchmark:
+  scenario: sequence
+  sequence_shape: [10, 512]
 default_params:
   num_threads: 2
   providers:

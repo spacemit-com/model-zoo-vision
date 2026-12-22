@@ -4,12 +4,16 @@
  */
 
 #include <algorithm>
+#include <charconv>
 #include <chrono>
 #include <iomanip>
 #include <iostream>
 #include <numeric>
+#include <optional>
 #include <sstream>
+#include <stdexcept>
 #include <string>
+#include <string_view>
 #include <variant>
 #include <vector>
 
@@ -23,9 +27,7 @@ namespace {
 
 struct Args {
     std::string config_path;
-    std::string input_path;
-    std::string input_path2;
-    bool enable_similarity = false;
+    vision_benchmark::ScenarioOverrides overrides;
     std::string model_path_override;
     int runs = 100;
     int warmup = 5;
@@ -33,11 +35,20 @@ struct Args {
     bool verbose_timing = false;
 };
 
+enum class ParseResult { kRun, kHelp, kError };
+
 void print_usage(const char *prog) {
     std::cout << "Usage: " << prog
                 << " --config <yaml> [--image <path>] [--image2 <path>] "
                 << "[--model-path <path>] [--runs N] [--warmup N] "
                 << "[--measure-draw] [--verbose-timing]\n"
+                << "  --text <string>  Benchmark the configured text encoder. "
+                << "Use --text=<string> for text starting with '-'.\n"
+                << "  --model-path <path>  Override the primary model_path. "
+                << "For text encoding, set default_params.text_model_path in YAML.\n"
+                << "  --include-feature-extraction  Time both images through the "
+                << "extractor and matcher.\n"
+                << "  Use --runs 1 --warmup 0 to measure the first prompt request.\n"
                 << "Example: " << prog
                 << " --config examples/yolov8/config/yolov8.yaml\n"
                 << "The input kind is selected by config benchmark.scenario. "
@@ -46,47 +57,93 @@ void print_usage(const char *prog) {
                 << "override.\n";
 }
 
-bool parse_args(int argc, char **argv, Args &args) {
+int parse_iterations(std::string_view value, int minimum,
+                    const char *option) {
+    int count = 0;
+    const char *end = value.data() + value.size();
+    const auto parsed = std::from_chars(value.data(), end, count);
+    if (parsed.ec != std::errc() || parsed.ptr != end || count < minimum) {
+        throw std::invalid_argument(std::string(option) +
+                                    " requires an integer >= " +
+                                    std::to_string(minimum));
+    }
+    return count;
+}
+
+ParseResult parse_args(int argc, char **argv, Args &args) {
     try {
         for (int i = 1; i < argc; ++i) {
-            const std::string argument = argv[i];
-            if (argument == "--config" && i + 1 < argc) {
-                args.config_path = argv[++i];
-            } else if (argument == "--image" && i + 1 < argc) {
-                args.input_path = argv[++i];
-            } else if (argument == "--image2" && i + 1 < argc) {
-                args.input_path2 = argv[++i];
-                args.enable_similarity = true;
-            } else if (argument == "--model-path" && i + 1 < argc) {
-                args.model_path_override = argv[++i];
-            } else if (argument == "--runs" && i + 1 < argc) {
-                args.runs = std::max(1, std::stoi(argv[++i]));
-            } else if (argument == "--warmup" && i + 1 < argc) {
-                args.warmup = std::max(0, std::stoi(argv[++i]));
-            } else if (argument == "--measure-draw") {
+            const std::string_view token = argv[i];
+            const auto equal = token.find('=');
+            const auto option = token.substr(0, equal);
+            const auto read_value = [&]() -> std::string_view {
+                if (equal != std::string_view::npos) {
+                    const auto value = token.substr(equal + 1);
+                    if (!value.empty()) {
+                        return value;
+                    }
+                } else if (i + 1 < argc) {
+                    const std::string_view value = argv[i + 1];
+                    if (!value.empty() && value.rfind("--", 0) != 0 && value != "-h") {
+                        ++i;
+                        return value;
+                    }
+                }
+                throw std::invalid_argument(std::string(option) + " requires a nonempty value");
+            };
+
+            if (option == "--config") {
+                args.config_path = read_value();
+            } else if (option == "--image") {
+                args.overrides.input_path = read_value();
+            } else if (option == "--image2") {
+                args.overrides.input_path2 = read_value();
+            } else if (option == "--text") {
+                args.overrides.text = read_value();
+            } else if (option == "--model-path") {
+                args.model_path_override = read_value();
+            } else if (option == "--runs") {
+                args.runs = parse_iterations(read_value(), 1, "--runs");
+            } else if (option == "--warmup") {
+                args.warmup = parse_iterations(read_value(), 0, "--warmup");
+            } else if (token == "--include-feature-extraction") {
+                args.overrides.include_feature_extraction = true;
+            } else if (token == "--measure-draw") {
                 args.measure_draw = true;
-            } else if (argument == "--verbose-timing") {
+            } else if (token == "--verbose-timing") {
                 args.verbose_timing = true;
-            } else if (argument == "--help" || argument == "-h") {
+            } else if (token == "--help" || token == "-h") {
                 print_usage(argv[0]);
-                return false;
+                return ParseResult::kHelp;
             } else {
-                std::cerr << "Unknown or incomplete argument: " << argument
+                std::cerr << "Unknown or incomplete argument: " << token
                             << std::endl;
                 print_usage(argv[0]);
-                return false;
+                return ParseResult::kError;
             }
         }
     } catch (const std::exception &exception) {
         std::cerr << "Invalid argument: " << exception.what() << std::endl;
-        return false;
+        return ParseResult::kError;
     }
 
     if (args.config_path.empty()) {
         print_usage(argv[0]);
-        return false;
+        return ParseResult::kError;
     }
-    return true;
+    if (!args.overrides.text.empty() &&
+        (!args.overrides.input_path.empty() ||
+            !args.overrides.input_path2.empty() ||
+            args.overrides.include_feature_extraction)) {
+        std::cerr << "--text cannot be combined with image input options\n";
+        return ParseResult::kError;
+    }
+    if (!args.overrides.text.empty() && !args.model_path_override.empty()) {
+        std::cerr << "--text uses default_params.text_model_path in YAML. "
+                    "--model-path only overrides the primary model_path.\n";
+        return ParseResult::kError;
+    }
+    return ParseResult::kRun;
 }
 
 double to_ms(const std::chrono::steady_clock::duration &duration) {
@@ -105,9 +162,9 @@ double percentile(std::vector<double> values, double fraction) {
     return values[lower] * (1.0 - weight) + values[upper] * weight;
 }
 
-bool is_embedding_response(const VisionServiceResponse &response) {
-    return !response.results.empty() &&
-            std::holds_alternative<vision::Embedding>(response.results.front());
+const vision::Embedding *get_embedding(const VisionServiceResponse &response) {
+    return response.results.empty() ? nullptr :
+        std::get_if<vision::Embedding>(&response.results.front());
 }
 
 bool prepare_request(vision_benchmark::BenchmarkScenario *scenario,
@@ -126,8 +183,9 @@ bool prepare_request(vision_benchmark::BenchmarkScenario *scenario,
 
 int main(int argc, char **argv) {
     Args args;
-    if (!parse_args(argc, argv, args)) {
-        return 1;
+    const ParseResult parse_result = parse_args(argc, argv, args);
+    if (parse_result != ParseResult::kRun) {
+        return parse_result == ParseResult::kHelp ? 0 : 1;
     }
 
     auto service = VisionService::Create(args.config_path,
@@ -138,12 +196,9 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    vision_benchmark::ScenarioOverrides overrides;
-    overrides.input_path = args.input_path;
-    overrides.input_path2 = args.input_path2;
     std::string scenario_error;
     auto scenario = vision_benchmark::CreateBenchmarkScenario(
-        args.config_path, overrides, service.get(), &scenario_error);
+        args.config_path, args.overrides, service.get(), &scenario_error);
     if (!scenario) {
         std::cerr << "Error: prepare benchmark scenario failed: "
                     << scenario_error << std::endl;
@@ -166,21 +221,38 @@ int main(int argc, char **argv) {
 
     VisionServiceResponse response;
     bool embedding_mode = false;
-    bool response_kind_known = false;
+    const char *mode = nullptr;
+    const cv::Mat *comparison = scenario->comparison_image();
+    const auto record_mode = [&](const VisionServiceRequest &request) {
+        if (mode == nullptr) {
+            embedding_mode = get_embedding(response) != nullptr;
+            if (comparison != nullptr && !embedding_mode) {
+                std::cerr << "Error: --image2 requires an image embedding result\n";
+                return false;
+            }
+            if (request.sequence_pts != nullptr) {
+                mode = "InferSequence";
+            } else if (!args.overrides.text.empty()) {
+                mode = "EncodeText";
+            } else {
+                mode = embedding_mode ? "InferEmbedding" : "InferImage";
+            }
+        }
+        return true;
+    };
     for (int index = 0; index < args.warmup; ++index) {
         VisionServiceRequest request;
         if (!prepare_request(scenario.get(), &request, "warmup", index + 1)) {
             return 1;
         }
-        if (service->Infer(request, &response) != VISION_SERVICE_OK) {
+        if (scenario->Infer(*service, request, &response) != VISION_SERVICE_OK) {
+            const std::string &error = response.error_message.empty()
+                ? service->LastError() : response.error_message;
             std::cerr << "Error: warmup Infer failed at sample " << index + 1
-                        << ": " << service->LastError() << std::endl;
+                        << ": " << error << std::endl;
             return 1;
         }
-        if (!response_kind_known) {
-            embedding_mode = is_embedding_response(response);
-            response_kind_known = true;
-        }
+        if (!record_mode(request)) return 1;
     }
 
     std::vector<double> infer_samples;
@@ -190,6 +262,7 @@ int main(int argc, char **argv) {
         verbose_samples.reserve(static_cast<std::size_t>(args.runs));
     }
     double draw_total = 0.0;
+    double result_release_total = 0.0;
     double service_preprocess_total = 0.0;
     double service_model_infer_total = 0.0;
     double service_postprocess_total = 0.0;
@@ -208,21 +281,28 @@ int main(int argc, char **argv) {
         }
 
         const auto infer_begin = std::chrono::steady_clock::now();
-        const VisionServiceStatus status = service->Infer(request, &response);
+        if (!response.results.empty()) {
+            response.results.clear();
+            result_release_total += to_ms(
+                std::chrono::steady_clock::now() - infer_begin);
+        }
+        const VisionServiceStatus status =
+            scenario->Infer(*service, request, &response);
         const auto infer_end = std::chrono::steady_clock::now();
         if (status != VISION_SERVICE_OK) {
+            const std::string &error = response.error_message.empty()
+                ? service->LastError() : response.error_message;
             std::cerr << "Error: Infer failed at measured sample " << index + 1
-                        << ": " << service->LastError() << std::endl;
+                        << ": " << error << std::endl;
             return 1;
         }
         infer_samples.push_back(to_ms(infer_end - infer_begin));
 
-        if (!response_kind_known) {
-            embedding_mode = is_embedding_response(response);
-            response_kind_known = true;
-        }
+        if (!record_mode(request)) return 1;
 
-        const VisionServiceTiming timing = service->GetLastTiming();
+        VisionServiceTiming timing = service->GetLastTiming();
+        auto profile = service->GetLastProfile();
+        scenario->AddAuxiliaryTiming(timing, profile);
         if (args.verbose_timing) {
             verbose_samples.push_back(timing);
         }
@@ -231,7 +311,7 @@ int main(int argc, char **argv) {
         service_postprocess_total += timing.postprocess_ms;
         service_detect_total += timing.detect_ms;
         service_track_total += timing.track_ms;
-        component_stats.Add(service->GetLastProfile().components);
+        component_stats.Add(profile.components);
 
         const cv::Mat &draw_image = scenario->draw_image();
         const bool skip_draw = !args.measure_draw || embedding_mode ||
@@ -253,6 +333,24 @@ int main(int argc, char **argv) {
         }
         ++draw_executed_runs;
         draw_total += to_ms(draw_end - draw_begin);
+    }
+
+    std::optional<float> similarity;
+    if (comparison != nullptr) {
+        VisionServiceResponse comparison_response;
+        if (service->Infer(*comparison, &comparison_response) != VISION_SERVICE_OK) {
+            std::cerr << "Error: comparison image inference failed: "
+                        << service->LastError() << '\n';
+            return 1;
+        }
+        const auto *first = get_embedding(response);
+        const auto *second = get_embedding(comparison_response);
+        if (first == nullptr || second == nullptr || first->embedding.empty() ||
+            first->embedding.size() != second->embedding.size()) {
+            std::cerr << "Error: comparison requires embeddings of equal, nonzero size\n";
+            return 1;
+        }
+        similarity = VisionService::EmbeddingSimilarity(first->embedding, second->embedding);
     }
 
     for (std::size_t index = 0; index < verbose_samples.size(); ++index) {
@@ -285,17 +383,14 @@ int main(int argc, char **argv) {
             ? draw_total / static_cast<double>(draw_executed_runs)
             : 0.0;
     const double fps = avg_infer > 0.0 ? 1000.0 / avg_infer : 0.0;
-    const bool looks_like_tracking =
+    const bool is_tracking =
         !embedding_mode &&
         (avg_service_detect > 0.0 || avg_service_track > 0.0);
-    // Detection overlaps the detector's three stages, but tracking does not.
-    // Keep the residual additive with the printed stages while retaining
-    // service dispatch, result cleanup, and model-timer gaps in "other".
-    const double avg_other = avg_infer - avg_service_preprocess -
-                            avg_service_model_infer - avg_service_postprocess -
-                            (looks_like_tracking ? avg_service_track : 0.0);
+    const double avg_other = vision_benchmark::OtherTimingMs(
+        avg_infer, avg_service_preprocess, avg_service_model_infer,
+        avg_service_postprocess, avg_service_detect, avg_service_track);
 
-    std::cout << "Mode: " << (embedding_mode ? "InferEmbedding" : "InferImage")
+    std::cout << "Mode: " << mode
                 << "\n"
                 << "Scenario: " << scenario->name() << "\n"
                 << "Scope: " << scenario->measured_scope() << "\n"
@@ -312,7 +407,7 @@ int main(int argc, char **argv) {
                 << " ms\n";
     vision_benchmark::PrintBenchmarkTimingSummary(
         std::cout, avg_service_preprocess, avg_service_model_infer,
-        avg_service_postprocess, looks_like_tracking, avg_service_detect,
+        avg_service_postprocess, is_tracking, avg_service_detect,
         avg_service_track);
     auto component_averages = component_stats.Averages(args.runs);
     const auto find_component = [&](const char *name)
@@ -322,19 +417,35 @@ int main(int argc, char **argv) {
             [name](const auto &entry) { return entry.name == name; });
         return found == component_averages.end() ? nullptr : &*found;
     };
+    const auto component_ms = [&](const char *name) {
+        const auto *entry = find_component(name);
+        return entry == nullptr ? 0.0 : entry->ms_per_run;
+    };
     const auto *ocr_detect = find_component("ocr.detect");
     const auto *ocr_recognize = find_component("ocr.recognize");
     if (ocr_detect != nullptr && ocr_recognize != nullptr) {
         std::cout << "Avg detect: " << ocr_detect->ms_per_run << " ms\n"
                     << "Avg recognize: " << ocr_recognize->ms_per_run << " ms\n";
     }
-    std::cout << "Avg other (outside stage timers): " << avg_other
+    const auto *prompt_prepare = find_component("prompt.prepare");
+    const double avg_prompt_prepare =
+        prompt_prepare == nullptr ? 0.0 : prompt_prepare->ms_per_run;
+    if (prompt_prepare != nullptr) {
+        std::cout << "Avg prompt prepare: " << avg_prompt_prepare << " ms\n";
+    }
+    const double avg_output_release =
+        component_ms("output.release") + component_ms("extractor.output.release");
+    const double avg_result_release = result_release_total / args.runs;
+    if (avg_output_release > 0.0) {
+        std::cout << "Avg model output release: " << avg_output_release << " ms\n";
+    }
+    if (result_release_total > 0.0) {
+        std::cout << "Avg previous result release: " << avg_result_release << " ms\n";
+    }
+    std::cout << "Avg other (outside stage timers): "
+                << avg_other - avg_prompt_prepare - avg_output_release - avg_result_release
                 << " ms\n";
     if (ocr_detect != nullptr && ocr_recognize != nullptr) {
-        const auto component_ms = [&](const char *name) {
-            const auto *entry = find_component(name);
-            return entry == nullptr ? 0.0 : entry->ms_per_run;
-        };
         std::ostringstream table;
         table << std::fixed << std::setprecision(3)
                 << "Model components (ms/run):\n"
@@ -394,43 +505,13 @@ int main(int argc, char **argv) {
                 << "Draw executed/skipped: " << draw_executed_runs << "/"
                 << draw_skipped_runs << "\n"
                 << "Avg draw: " << avg_draw << " ms\n"
-                << "FPS: " << fps << "\n";
+                << "FPS: " << fps << "\n"
+                << "FPS scope: timed scenario requests per second. "
+                << "Draw and input decoding are excluded.\n";
 
-    if (embedding_mode && args.enable_similarity && !args.input_path2.empty()) {
-        cv::Mat image2 = cv::imread(args.input_path2);
-        if (image2.empty()) {
-            std::cerr << "Warning: could not read image2 for similarity: "
-                        << args.input_path2 << std::endl;
-        } else {
-            std::vector<float> embedding;
-            if (!response.results.empty()) {
-                if (const auto *value = std::get_if<vision::Embedding>(
-                        &response.results.front())) {
-                    embedding = value->embedding;
-                }
-            }
-            VisionServiceResponse response2;
-            const VisionServiceStatus status2 =
-                service->Infer(image2, &response2);
-            std::vector<float> embedding2;
-            if (status2 == VISION_SERVICE_OK && !response2.results.empty()) {
-                if (const auto *value = std::get_if<vision::Embedding>(
-                        &response2.results.front())) {
-                    embedding2 = value->embedding;
-                }
-            }
-            if (status2 == VISION_SERVICE_OK && !embedding.empty() &&
-                !embedding2.empty()) {
-                std::cout << "Image2: " << args.input_path2 << "\n"
-                            << "Embedding similarity: "
-                            << VisionService::EmbeddingSimilarity(embedding,
-                                                                embedding2)
-                            << "\n";
-            } else {
-                std::cerr << "Warning: failed to infer image2 embedding: "
-                            << service->LastError() << std::endl;
-            }
-        }
+    if (similarity.has_value()) {
+        std::cout << "Image2: " << args.overrides.input_path2 << '\n'
+                    << "Embedding similarity: " << *similarity << '\n';
     }
 
     return 0;

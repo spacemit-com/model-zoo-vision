@@ -171,7 +171,9 @@ void YoloWorldDetector::ensure_text_features(const std::vector<std::string>& pro
 
     // Encode via CLIP and pack into a {model_num_classes, feature_dim} tensor,
     // zero-padded to the model's fixed class capacity.
-    std::vector<std::vector<float>> feats = clip_->encode(vocab);
+    const auto prompt_begin = std::chrono::steady_clock::now();
+    double text_infer_ms = 0.0;
+    std::vector<std::vector<float>> feats = clip_->encode(vocab, text_infer_ms);
     text_feature_data_.assign(static_cast<size_t>(model_num_classes) * feature_dim, 0.0f);
     const int copy_classes = std::min(num_classes, model_num_classes);
     for (int i = 0; i < copy_classes; ++i) {
@@ -184,6 +186,12 @@ void YoloWorldDetector::ensure_text_features(const std::vector<std::string>& pro
     cached_prompts_ = vocab;
     active_labels_.assign(vocab.begin(), vocab.begin() + copy_classes);
     text_features_ready_ = true;
+    const auto prompt_end = std::chrono::steady_clock::now();
+    const double prompt_ms = std::chrono::duration<double, std::milli>(
+        prompt_end - prompt_begin).count();
+    set_runtime_model_infer_ms(text_infer_ms);
+    add_runtime_component_timing("yolo_world.text.infer", text_infer_ms, vocab.size());
+    add_runtime_component_timing("prompt.prepare", prompt_ms - text_infer_ms);
 }
 
 void YoloWorldDetector::preprocess(const cv::Mat& image, cv::Mat& blob,
@@ -292,8 +300,6 @@ YoloWorldDetector::detect_input_with_prompts(
             preprocess(bgr, blob, &geometry);
             return blob;
         });
-    const auto t_pre1 = std::chrono::steady_clock::now();
-    set_runtime_preprocess_ms(std::chrono::duration<double, std::milli>(t_pre1 - t_pre0).count());
 
     // Build the two input tensors in the model's declared input order.
     const std::vector<int64_t> image_shape = {1, 3, input_image_dims_[2], input_image_dims_[3]};
@@ -322,7 +328,12 @@ YoloWorldDetector::detect_input_with_prompts(
         output_node_names_.data(), output_node_names_.size());
     const auto t_inf1 = std::chrono::steady_clock::now();
     prepared.complete();
-    set_runtime_model_infer_ms(std::chrono::duration<double, std::milli>(t_inf1 - t_inf0).count());
+    set_runtime_preprocess_ms(std::chrono::duration<double, std::milli>(
+        t_inf0 - t_pre0).count());
+    const double main_infer_ms = std::chrono::duration<double, std::milli>(
+        t_inf1 - t_inf0).count();
+    set_runtime_model_infer_ms(runtime_profile_.model_infer_ms + main_infer_ms);
+    add_runtime_component_timing("yolo_world.detector.infer", main_infer_ms);
 
     const auto t_post0 = std::chrono::steady_clock::now();
     if (outputs.size() != 1 || !outputs[0] || !outputs[0].IsTensor()) {

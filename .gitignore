@@ -2,6 +2,7 @@
 
 # --- 编译产物 ---
 build/
+build-python/
 bin/
 lib/
 *.o

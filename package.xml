@@ -6,9 +6,6 @@
   <system_depend arch="riscv64">opencv-spacemit</system_depend>
   <system_depend arch="riscv64" board="k1">libavdevice-dev</system_depend>
   <system_depend arch="riscv64" board="k1">libtesseract5</system_depend>
-  <system_depend arch="riscv64" board="k1">python3-dev</system_depend>
-  <system_depend arch="riscv64" board="k1">python3-pybind11</system_depend>
-  <system_depend arch="riscv64" board="k1">python3-setuptools</system_depend>
   <system_depend arch="riscv64">eigen-spacemit</system_depend>
   <system_depend>libeigen3-dev</system_depend>
   <system_depend arch="riscv64">openblas-spacemit</system_depend>

@@ -12,23 +12,27 @@ class BinaryDistribution(Distribution):
         return True
 
 
-def is_k1_target():
+def board_target():
     target = os.environ.get("BUILD_TARGET")
     if target:
-        return target.split("-", 1)[0] == "k1"
+        return target.split("-", 1)[0]
 
     platform = os.environ.get("_PYTHON_HOST_PLATFORM")
     if platform == "linux-riscv64":
         raise RuntimeError("Set BUILD_TARGET=k1 or BUILD_TARGET=k3 when cross-compiling a RISC-V wheel.")
     if platform:
-        return False
+        return None
 
     # Standalone native builds can run without an SDK target.
     try:
         compatible = Path("/proc/device-tree/compatible").read_bytes().split(b"\0")
     except OSError:
-        return False
-    return b"spacemit,k1-x" in compatible
+        return None
+    if b"spacemit,k1-x" in compatible:
+        return "k1"
+    if any(value == b"spacemit,k3" or value.startswith(b"spacemit,k3-") for value in compatible):
+        return "k3"
+    return None
 
 
 # Wheel tags come from the packaging interpreter, even when cross-compiling.
@@ -45,18 +49,20 @@ for extension in Path(__file__).parent.glob("spacemit_vision/_vision_service_cpp
         )
 
 
-# K1 uses opencv-spacemit's cv2 extension, built against the NumPy 1.x ABI.
-k1 = is_k1_target()
-vision_deps = (
-    ["numpy>=1.26.0,<2"]
-    if k1
-    else ["numpy>=1.26.0", "opencv-python>=4.8.0"]
-)
+# Both boards use the system opencv-spacemit package, not a PyPI OpenCV wheel.
+# K1's cv2 extension additionally requires the NumPy 1.x ABI.
+board = board_target()
+if board == "k1":
+    vision_deps = ["numpy>=1.26.0,<2"]
+elif board == "k3":
+    vision_deps = ["numpy>=1.26.0"]
+else:
+    vision_deps = ["numpy>=1.26.0", "opencv-python>=4.8.0"]
 
 
 setup(
     name="spacemit_vision",
-    version="0.1.3+k1" if k1 else "0.1.3",
+    version=f"0.1.3+{board}" if board in ("k1", "k3") else "0.1.3",
     description="Python wheel for VisionService C++ bindings",
     package_dir={"": "."},
     packages=find_packages(where="."),

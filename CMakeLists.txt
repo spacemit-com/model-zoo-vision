@@ -32,8 +32,11 @@ set(CMAKE_INSTALL_RPATH "\$ORIGIN/../lib:\$ORIGIN")
 # Build Options
 option(BUILD_EXAMPLES "Build example programs" ON)
 option(BUILD_TESTS "Build tests" ON)
-option(BUILD_PYTHON_BINDINGS "Build Python bindings (_vision_service_cpp) for the spacemit_vision wheel" ON)
-option(BUILD_PYTHON_WHEEL "Also build the spacemit_vision wheel as part of the default build (needs python -m build)" ON)
+option(BUILD_PYTHON_BINDINGS "Build Python bindings (_vision_service_cpp) for the spacemit_vision wheel" OFF)
+option(BUILD_PYTHON_WHEEL "Include spacemit_vision wheel packaging in the ALL target when enabled" OFF)
+if(BUILD_PYTHON_WHEEL AND NOT BUILD_PYTHON_BINDINGS)
+    message(FATAL_ERROR "BUILD_PYTHON_WHEEL=ON requires BUILD_PYTHON_BINDINGS=ON.")
+endif()
 option(VISION_WITH_MPP "Enable MPP camera capture backend (UVC/VI) in examples" OFF)
 option(VISION_WITH_OPENCL "Enable OpenCL preprocessing backend" OFF)
 option(VISION_WITH_V2D "Enable SpaceMIT V2D + CPU/RVV preprocessing" OFF)
@@ -316,9 +319,9 @@ endif()
 # The resulting extension and libvision.so are packaged into the spacemit_vision
 # wheel by src/python/build_wheel.sh.
 #
-# Default ON. To keep a pure C++ build working on machines without a Python dev
-# environment / pybind11, a missing toolchain only WARNs and skips the module
-# instead of failing configuration. Use -DBUILD_PYTHON_BINDINGS=OFF to skip.
+# Python is opt-in: a default C++ build does not need Python or pybind11.
+# If bindings are explicitly requested, report missing dependencies rather
+# than silently succeeding without the requested extension.
 if(BUILD_PYTHON_BINDINGS)
     # Locate the pybind binding source (post-migration src/python, or current bindings/).
     set(_pybind_src "")
@@ -345,11 +348,11 @@ if(BUILD_PYTHON_BINDINGS)
     endif()
 
     if(NOT _pybind_src)
-        message(WARNING "BUILD_PYTHON_BINDINGS=ON but no vision_service_pybind.cpp found; skipping Python bindings.")
+        message(FATAL_ERROR "BUILD_PYTHON_BINDINGS=ON but no vision_service_pybind.cpp found.")
     elseif(NOT Python3_FOUND)
-        message(WARNING "BUILD_PYTHON_BINDINGS=ON but Python3 development files not found; skipping Python bindings. Install python3-dev or set -DBUILD_PYTHON_BINDINGS=OFF.")
+        message(FATAL_ERROR "BUILD_PYTHON_BINDINGS=ON but Python3 development files not found. Install python3-dev or set -DBUILD_PYTHON_BINDINGS=OFF.")
     elseif(NOT _pybind11_query EQUAL 0)
-        message(WARNING "BUILD_PYTHON_BINDINGS=ON but pybind11 not found for ${Python3_EXECUTABLE}; skipping Python bindings. Install with: ${Python3_EXECUTABLE} -m pip install pybind11")
+        message(FATAL_ERROR "BUILD_PYTHON_BINDINGS=ON but pybind11 not found for ${Python3_EXECUTABLE}. Install python3-pybind11 or use a Python environment with pybind11 installed.")
     else()
         list(PREPEND CMAKE_PREFIX_PATH "${_pybind11_cmake_dir}")
         find_package(pybind11 CONFIG REQUIRED)
@@ -420,31 +423,24 @@ if(BUILD_PYTHON_BINDINGS)
         # is built. Runs src/python/build_wheel.sh, which copies the extension +
         # libvision.so into the package and invokes `python -m build`.
         #
-        # With BUILD_PYTHON_WHEEL=ON (default) the wheel is part of the default
-        # build, so a plain `cmake --build build` also produces src/python/dist/*.whl
-        # — no separate ./build_wheel.sh step needed. Turn it OFF (or build only the
-        # `_vision_service_cpp` target) on environments without `python -m build`.
-        #   cmake --build build                       # builds C++, ext, and wheel
-        #   cmake --build build --target python_wheel # wheel only
+        # BUILD_PYTHON_WHEEL=ON includes the wheel in ALL; OFF leaves it as an
+        # explicit target for native builds with bindings enabled.
+        #   cmake --build build-python --target python_wheel
         set(_build_wheel_sh "${CMAKE_CURRENT_SOURCE_DIR}/src/python/build_wheel.sh")
         if(EXISTS "${_build_wheel_sh}")
-            # Probe whether `python -m build` is available so that missing the
-            # packaging frontend doesn't silently break a plain `cmake --build`.
-            execute_process(
-                COMMAND "${Python3_EXECUTABLE}" -m build --version
-                RESULT_VARIABLE _build_mod_ok
-                OUTPUT_QUIET ERROR_QUIET
-            )
-            if(BUILD_PYTHON_WHEEL AND _build_mod_ok EQUAL 0)
-                set(_wheel_all "ALL")
-            else()
-                set(_wheel_all "")
-                if(BUILD_PYTHON_WHEEL AND NOT _build_mod_ok EQUAL 0)
-                    message(WARNING
+            set(_wheel_all "")
+            if(BUILD_PYTHON_WHEEL)
+                execute_process(
+                    COMMAND "${Python3_EXECUTABLE}" -m build --version
+                    RESULT_VARIABLE _build_mod_ok
+                    OUTPUT_QUIET ERROR_QUIET
+                )
+                if(NOT _build_mod_ok EQUAL 0)
+                    message(FATAL_ERROR
                         "BUILD_PYTHON_WHEEL=ON but `${Python3_EXECUTABLE} -m build` not found; "
-                        "python_wheel target registered but excluded from ALL. "
-                        "Install with: ${Python3_EXECUTABLE} -m pip install build")
+                        "install python3-build or use a Python environment with build installed.")
                 endif()
+                set(_wheel_all "ALL")
             endif()
             add_custom_target(python_wheel ${_wheel_all}
                 COMMAND "${CMAKE_COMMAND}" -E env
@@ -455,6 +451,8 @@ if(BUILD_PYTHON_BINDINGS)
                 WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/src/python"
                 COMMENT "Building spacemit_vision wheel"
                 USES_TERMINAL)
+        elseif(BUILD_PYTHON_WHEEL)
+            message(FATAL_ERROR "BUILD_PYTHON_WHEEL=ON but src/python/build_wheel.sh is missing.")
         endif()
     endif()
 endif()

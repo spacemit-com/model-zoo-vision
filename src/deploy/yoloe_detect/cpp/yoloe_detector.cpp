@@ -305,7 +305,9 @@ std::vector<float> YOLOEDetector::run_encoder(
     const char* output = output_name.get();
     const auto start = Clock::now();
     auto outputs = session.Run(Ort::RunOptions{nullptr}, names.data(), inputs.data(), inputs.size(), &output, 1);
-    add_runtime_component_timing(component, elapsed(start));
+    const double infer_ms = elapsed(start);
+    set_runtime_model_infer_ms(runtime_profile_.model_infer_ms + infer_ms);
+    add_runtime_component_timing(component, infer_ms);
     const auto info = outputs[0].GetTensorTypeAndShapeInfo();
     if (info.GetElementType() != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT || info.GetShape() != shape)
         throw std::runtime_error("Encoder output contract changed");
@@ -357,6 +359,7 @@ void YOLOEDetector::ensure_prompt(
     const bool text = visuals.empty() || !texts.empty();
     if (prompt_ready_ && text == cached_text_ && names == labels_ && same_visuals(visuals, cached_visuals_))
         return;
+    const auto prompt_begin = Clock::now();
     std::vector<float> features;
     if (text)
         features = encode_text(names);
@@ -395,6 +398,8 @@ void YOLOEDetector::ensure_prompt(
     labels_ = names;
     cached_text_ = text;
     prompt_ready_ = true;
+    add_runtime_component_timing(
+        "prompt.prepare", elapsed(prompt_begin) - runtime_profile_.model_infer_ms);
 }
 vision_core::InferResponse YOLOEDetector::RunImpl(const vision_core::InferRequest& request) {
     try {
@@ -410,12 +415,11 @@ vision_core::InferResponse YOLOEDetector::RunImpl(const vision_core::InferReques
         reset_runtime_profile();
         const auto begin = Clock::now();
         ensure_prompt(request.params.prompts, request.params.visual_prompts);
+        const auto preprocess_begin = Clock::now();
         auto prepared = prepare_image(
             input, image_spec(640), [](const cv::Mat& bgr, vision_operators::ImagePreprocessGeometry& geometry) {
                 return pixels(bgr, 640, &geometry);
             });
-        const double pre = elapsed(begin);
-        const auto infer_begin = Clock::now();
         const std::array<int64_t, 4> xs{1, 3, 640, 640};
         const std::array<int64_t, 3> ps{1, 80, 512};
         std::vector<Ort::Value> inputs;
@@ -423,10 +427,11 @@ vision_core::InferResponse YOLOEDetector::RunImpl(const vision_core::InferReques
             const_cast<float*>(prepared.tensor().ptr<float>()), prepared.tensor().total(), xs.data(), xs.size()));
         inputs.push_back(Ort::Value::CreateTensor<float>(
             memory_info_, prompt_data_.data(), prompt_data_.size(), ps.data(), ps.size()));
+        const auto infer_begin = Clock::now();
         auto outputs = session_->Run(Ort::RunOptions{nullptr}, input_node_names_.data(), inputs.data(), inputs.size(),
             output_node_names_.data(), 1);
-        prepared.complete();
         const double infer = elapsed(infer_begin);
+        prepared.complete();
         add_runtime_component_timing("yoloe.detector.infer", infer);
         const auto post_begin = Clock::now();
         const auto info = outputs[0].GetTensorTypeAndShapeInfo();
@@ -436,8 +441,9 @@ vision_core::InferResponse YOLOEDetector::RunImpl(const vision_core::InferReques
         }
         auto results = decode_yoloe_detections(outputs[0].GetTensorData<float>(), info.GetElementCount(), 80, 8400,
             static_cast<int>(labels_.size()), prepared.geometry(), confidence, request.params.max_det);
-        set_runtime_preprocess_ms(pre);
-        set_runtime_model_infer_ms(infer);
+        set_runtime_preprocess_ms(std::chrono::duration<double, std::milli>(
+            infer_begin - preprocess_begin).count());
+        set_runtime_model_infer_ms(runtime_profile_.model_infer_ms + infer);
         set_runtime_postprocess_ms(elapsed(post_begin));
         set_runtime_total_ms(elapsed(begin));
         return vision_core::make_infer_response(std::move(results));

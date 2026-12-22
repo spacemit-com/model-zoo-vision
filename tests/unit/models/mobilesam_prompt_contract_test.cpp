@@ -94,8 +94,12 @@ int main() {
         reject({{5, 5}, {5, 10}}, {2, 3}, "invalid box corners");
         reject({{5, 5}, {10, 5}}, {2, 3}, "invalid box corners");
         reject({{10, 10}, {5, 5}}, {2, 3}, "invalid box corners");
+        reject({{-1, 5}}, {0}, "outside the image");
+        reject({{32, 5}}, {1}, "outside the image");
+        reject({{5, 5}, {33, 31}}, {2, 3}, "outside the image");
+        reject({{190, 70}, {460, 280}}, {2, 3}, "outside the image");
         if (failures) return 1;
-        std::cout << "PASS: MobileSAM public prompt contract (15 cases)\n";
+        std::cout << "PASS: MobileSAM public prompt contract\n";
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

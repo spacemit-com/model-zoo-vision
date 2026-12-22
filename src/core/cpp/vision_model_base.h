@@ -150,6 +150,9 @@ public:
      */
     virtual size_t expected_sequence_size() const;
 
+    /** Shape of the raw sequence buffer in caller order. Empty for other models. */
+    virtual std::vector<int> expected_sequence_shape() const;
+
     /**
      * @brief Sequence action class names (empty unless sequence-action model).
      */

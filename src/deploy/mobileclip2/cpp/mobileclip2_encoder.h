@@ -48,8 +48,7 @@ private:
         const vision_core::ImageInput& input);
 
     std::vector<float> postprocess_embedding(std::vector<Ort::Value>& outputs);
-    std::vector<float> run_vision(const cv::Mat& blob);
-    std::vector<float> run_text(const std::vector<int64_t>& ids);
+    std::vector<Ort::Value> run_text(const std::vector<int64_t>& ids);
     void init_text_session();
 
     std::string text_model_path_;

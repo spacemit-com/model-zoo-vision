@@ -357,6 +357,10 @@ size_t BaseModel::expected_sequence_size() const {
     return 0;
 }
 
+std::vector<int> BaseModel::expected_sequence_shape() const {
+    return {};
+}
+
 std::vector<std::string> BaseModel::get_sequence_class_names() const {
     return {};
 }

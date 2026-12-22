@@ -30,6 +30,14 @@ private:
     std::vector<VisionServiceProfileEntry> totals_;
 };
 
+double OtherTimingMs(
+    double avg_infer_ms,
+    double avg_preprocess_ms,
+    double avg_model_infer_ms,
+    double avg_postprocess_ms,
+    double avg_detect_ms,
+    double avg_track_ms);
+
 void PrintBenchmarkTimingSummary(
     std::ostream& out,
     double avg_preprocess_ms,

@@ -98,6 +98,7 @@ protected:
             throw std::invalid_argument(
                 "MobileSAM requires matching points and labels");
         }
+        const auto prompt_begin = std::chrono::steady_clock::now();
         const cv::Mat& image = input.image;
         const float scale = 448.0F / std::max(image.rows, image.cols);
         const int width =
@@ -108,32 +109,42 @@ protected:
         std::vector<float> point_labels;
         int corners = 0;
         for (size_t i = 0; i < points.size(); ++i) {
-            if (!std::isfinite(points[i].x) || !std::isfinite(points[i].y) ||
-                labels[i] < -1 || labels[i] > 3) {
+            const auto& point = points[i];
+            const int label = labels[i];
+            if (!std::isfinite(point.x) || !std::isfinite(point.y) ||
+                label < -1 || label > 3) {
                 throw std::invalid_argument("MobileSAM invalid point or label");
             }
-            if (labels[i] == 2) {
+            // A bottom-right box corner may lie on the exclusive image edge.
+            const bool outside = label == 3
+                ? point.x > image.cols || point.y > image.rows
+                : point.x >= image.cols || point.y >= image.rows;
+            if (label != -1 && (outside || point.x < 0.0F || point.y < 0.0F)) {
+                throw std::invalid_argument("MobileSAM prompt is outside the image");
+            }
+            if (label == 2) {
                 if (i + 1 >= labels.size() || labels[i + 1] != 3 ||
-                    points[i].x >= points[i + 1].x ||
-                    points[i].y >= points[i + 1].y) {
+                    point.x >= points[i + 1].x ||
+                    point.y >= points[i + 1].y) {
                     throw std::invalid_argument(
                         "MobileSAM invalid box corners");
                 }
                 ++corners;
             }
-            if (labels[i] == 3 && (i == 0 || labels[i - 1] != 2)) {
+            if (label == 3 && (i == 0 || labels[i - 1] != 2)) {
                 throw std::invalid_argument(
                     "MobileSAM missing top-left box corner");
             }
-            coords.push_back(points[i].x * width / image.cols);
-            coords.push_back(points[i].y * height / image.rows);
-            point_labels.push_back(static_cast<float>(labels[i]));
+            coords.push_back(point.x * width / image.cols);
+            coords.push_back(point.y * height / image.rows);
+            point_labels.push_back(static_cast<float>(label));
         }
         if (corners == 0 &&
             std::find(labels.begin(), labels.end(), -1) == labels.end()) {
             coords.insert(coords.end(), {0.0F, 0.0F});
             point_labels.push_back(-1.0F);
         }
+        const auto prompt_end = std::chrono::steady_clock::now();
         ensure_model_loaded();
         reset_runtime_profile();
         const auto started = std::chrono::steady_clock::now();
@@ -150,6 +161,8 @@ protected:
         cv::Mat blob = vision_operators::preprocess_bgr_to_nchw(resized, spec);
         const auto preprocessed = std::chrono::steady_clock::now();
         auto embedding = run_session(blob);
+        const auto decoder_prepare = std::chrono::steady_clock::now();
+        const double encoder_ms = runtime_profile_.model_infer_ms;
         auto memory =
             Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
         std::vector<Ort::Value> tensors;
@@ -173,6 +186,7 @@ protected:
         const char* names[] = {"image_embeddings", "point_coords",
             "point_labels", "mask_input", "has_mask_input"};
         const char* outputs[] = {"iou_predictions", "low_res_masks"};
+        const auto decoder_begin = std::chrono::steady_clock::now();
         auto decoded = decoder_->Run(Ort::RunOptions{nullptr}, names,
             tensors.data(), 5, outputs, 2);
         const auto inferred = std::chrono::steady_clock::now();
@@ -215,10 +229,15 @@ protected:
             return std::chrono::duration<double, std::milli>(
                 end - begin).count();
         };
-        set_runtime_preprocess_ms(ms(started, preprocessed));
-        set_runtime_model_infer_ms(ms(preprocessed, inferred));
+        const double prompt_ms = ms(prompt_begin, prompt_end);
+        const double decoder_ms = ms(decoder_begin, inferred);
+        set_runtime_preprocess_ms(
+            prompt_ms + ms(started, preprocessed) + ms(decoder_prepare, decoder_begin));
+        set_runtime_model_infer_ms(encoder_ms + decoder_ms);
         set_runtime_postprocess_ms(ms(inferred, finished));
-        set_runtime_total_ms(ms(started, finished));
+        set_runtime_total_ms(ms(started, finished) + prompt_ms);
+        add_runtime_component_timing("mobilesam.encoder.infer", encoder_ms);
+        add_runtime_component_timing("mobilesam.decoder.infer", decoder_ms);
         return response;
     }
 

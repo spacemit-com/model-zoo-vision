@@ -162,22 +162,21 @@ std::vector<float> Mobileclip2Encoder::postprocess_embedding(std::vector<Ort::Va
     return vision_common::normalize_embedding(read_output_vector(outputs));
 }
 
-std::vector<float> Mobileclip2Encoder::run_vision(const cv::Mat& blob) {
-    std::vector<Ort::Value> outputs = run_session(blob);
-    return postprocess_embedding(outputs);
-}
-
-std::vector<float> Mobileclip2Encoder::run_text(const std::vector<int64_t>& ids) {
+std::vector<Ort::Value> Mobileclip2Encoder::run_text(const std::vector<int64_t>& ids) {
     ensure_model_loaded();
     std::array<int64_t, 2> shape = {1, sequence_len_};
     Ort::MemoryInfo memory_info = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
     Ort::Value input_tensor = Ort::Value::CreateTensor<int64_t>(
         memory_info, const_cast<int64_t*>(ids.data()), ids.size(), shape.data(), shape.size());
 
-    std::vector<Ort::Value> outputs = text_session_->Run(
+    const auto infer_begin = std::chrono::steady_clock::now();
+    auto outputs = text_session_->Run(
         Ort::RunOptions{nullptr}, text_input_names_.data(), &input_tensor, 1,
         text_output_names_.data(), text_output_names_.size());
-    return postprocess_embedding(outputs);
+    const auto infer_end = std::chrono::steady_clock::now();
+    set_runtime_model_infer_ms(
+        std::chrono::duration<double, std::milli>(infer_end - infer_begin).count());
+    return outputs;
 }
 
 vision_common::EmbeddingResult
@@ -206,14 +205,15 @@ Mobileclip2Encoder::infer_embedding_input(
     const auto t_pre1 = std::chrono::steady_clock::now();
     set_runtime_preprocess_ms(std::chrono::duration<double, std::milli>(t_pre1 - t_pre0).count());
 
-    const auto t_infer0 = std::chrono::steady_clock::now();
-    std::vector<float> embedding =
-        run_vision(prepared.tensor());
-    const auto t_infer1 = std::chrono::steady_clock::now();
-    set_runtime_model_infer_ms(std::chrono::duration<double, std::milli>(t_infer1 - t_infer0).count());
-
-    set_runtime_postprocess_ms(0.0);
-    set_runtime_total_ms(std::chrono::duration<double, std::milli>(t_infer1 - t0).count());
+    auto outputs = run_session(prepared.tensor());
+    const auto post_begin = std::chrono::steady_clock::now();
+    std::vector<float> embedding = postprocess_embedding(outputs);
+    const auto post_end = std::chrono::steady_clock::now();
+    set_runtime_postprocess_ms(
+        std::chrono::duration<double, std::milli>(post_end - post_begin).count());
+    set_runtime_total_ms(
+        std::chrono::duration<double, std::milli>(post_end - t0).count());
+    add_runtime_component_timing("mobileclip2.vision.infer", runtime_profile_.model_infer_ms);
 
     vision_common::EmbeddingResult result;
     result.embedding = std::move(embedding);
@@ -236,13 +236,15 @@ vision_common::EmbeddingResult Mobileclip2Encoder::encode_text(const std::string
     const auto t_pre1 = std::chrono::steady_clock::now();
     set_runtime_preprocess_ms(std::chrono::duration<double, std::milli>(t_pre1 - t_pre0).count());
 
-    const auto t_infer0 = std::chrono::steady_clock::now();
-    std::vector<float> embedding = run_text(encoded.input_ids);
-    const auto t_infer1 = std::chrono::steady_clock::now();
-    set_runtime_model_infer_ms(std::chrono::duration<double, std::milli>(t_infer1 - t_infer0).count());
-
-    set_runtime_postprocess_ms(0.0);
-    set_runtime_total_ms(std::chrono::duration<double, std::milli>(t_infer1 - t0).count());
+    auto outputs = run_text(encoded.input_ids);
+    const auto post_begin = std::chrono::steady_clock::now();
+    std::vector<float> embedding = postprocess_embedding(outputs);
+    const auto post_end = std::chrono::steady_clock::now();
+    set_runtime_postprocess_ms(
+        std::chrono::duration<double, std::milli>(post_end - post_begin).count());
+    set_runtime_total_ms(
+        std::chrono::duration<double, std::milli>(post_end - t0).count());
+    add_runtime_component_timing("mobileclip2.text.infer", runtime_profile_.model_infer_ms);
 
     vision_common::EmbeddingResult result;
     result.embedding = std::move(embedding);

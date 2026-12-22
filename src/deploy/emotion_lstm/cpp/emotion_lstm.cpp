@@ -69,6 +69,10 @@ size_t EmotionLstm::expected_sequence_size() const {
     return static_cast<size_t>(kSeqLen) * kFeatureDim;
 }
 
+std::vector<int> EmotionLstm::expected_sequence_shape() const {
+    return {kSeqLen, kFeatureDim};
+}
+
 std::vector<std::string> EmotionLstm::get_sequence_class_names() const {
     return class_names_;
 }

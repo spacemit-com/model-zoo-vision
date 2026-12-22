@@ -617,13 +617,13 @@ std::string PPOCRDetector::rec_run(
         memory_info_, blob.ptr<float>(), static_cast<size_t>(3) * plane,
         shape.data(), shape.size());
     const auto t_rec_infer0 = std::chrono::steady_clock::now();
-    timing->preprocess_ms =
-        std::chrono::duration<double, std::milli>(
-            t_rec_infer0 - t_rec_pre0).count();
     std::vector<Ort::Value> outs = rec_session_->Run(
         Ort::RunOptions{nullptr}, rec_input_names_.data(), &input, 1,
         rec_output_names_.data(), rec_output_names_.size());
     const auto t_rec_infer1 = std::chrono::steady_clock::now();
+    timing->preprocess_ms =
+        std::chrono::duration<double, std::milli>(
+            t_rec_infer0 - t_rec_pre0).count();
     timing->model_infer_calls = 1;
     timing->model_infer_ms =
         std::chrono::duration<double, std::milli>(
@@ -700,23 +700,21 @@ vision_common::TextResultList PPOCRDetector::detect_text_input(
                 bgr, spec, make_ppocr_det_cpu_transform(), &geometry);
             return tensor;
         });
-    const auto t_pre1 = std::chrono::steady_clock::now();
-    const double detector_preprocess_ms =
-        std::chrono::duration<double, std::milli>(t_pre1 - t_pre0).count();
-    add_runtime_component_timing("detector.preprocess", detector_preprocess_ms);
-
-    const auto t_inf0 = std::chrono::steady_clock::now();
     const std::vector<int64_t> det_shape = {1, 3, net_h, net_w};
     Ort::Value det_in = Ort::Value::CreateTensor<float>(
         memory_info_,
         const_cast<float*>(prepared.tensor().ptr<float>()),
         prepared.tensor().total(),
         det_shape.data(), det_shape.size());
+    const auto t_inf0 = std::chrono::steady_clock::now();
     std::vector<Ort::Value> det_out = session_->Run(
         Ort::RunOptions{nullptr}, input_node_names_.data(), &det_in, 1,
         output_node_names_.data(), output_node_names_.size());
-    prepared.complete();
     const auto t_inf1 = std::chrono::steady_clock::now();
+    prepared.complete();
+    const double detector_preprocess_ms =
+        std::chrono::duration<double, std::milli>(t_inf0 - t_pre0).count();
+    add_runtime_component_timing("detector.preprocess", detector_preprocess_ms);
     const double detector_infer_ms =
         std::chrono::duration<double, std::milli>(t_inf1 - t_inf0).count();
     add_runtime_component_timing("detector.infer", detector_infer_ms);

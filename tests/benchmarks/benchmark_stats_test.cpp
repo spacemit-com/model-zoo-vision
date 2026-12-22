@@ -86,9 +86,29 @@ int main() {
             "tracking omitted tracker time") ||
         !Check(
             tracking_text.find(
-                "Avg detect is the full detector pipeline; "
+                "Avg detect is the full detector pipeline. "
                 "detector.infer is ONNX only") != std::string::npos,
             "tracking semantic note missing")) {
+        return 1;
+    }
+
+    std::ostringstream single_tracker_out;
+    vision_benchmark::PrintBenchmarkTimingSummary(
+        single_tracker_out, 1.0, 2.0, 3.0, true, 0.0, 6.0);
+    const double single_other =
+        vision_benchmark::OtherTimingMs(6.5, 1.0, 2.0, 3.0, 0.0, 6.0);
+    const double multi_other =
+        vision_benchmark::OtherTimingMs(9.0, 1.0, 2.0, 3.0, 7.0, 1.5);
+    if (!Check(
+            Near(single_other, 0.5),
+            "single-object tracker time was subtracted twice") ||
+        !Check(
+            Near(multi_other, 1.5),
+            "tracking association time was not subtracted separately") ||
+        !Check(
+            single_tracker_out.str().find("Avg track covers the full tracker")
+                != std::string::npos,
+            "single-object tracking semantic note missing")) {
         return 1;
     }
     return 0;

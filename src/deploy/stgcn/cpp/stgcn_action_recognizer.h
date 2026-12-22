@@ -29,6 +29,7 @@ class StgcnActionRecognizer : public vision_core::BaseModel {
 public:
     static constexpr int kSequenceLength = 30;
     static constexpr int kNumKeypoints = 13;
+    static constexpr int kKeypointChannels = 3;
     static constexpr int kNumClasses = 7;
 
     StgcnActionRecognizer(const std::string& model_path,
@@ -43,6 +44,7 @@ public:
     std::vector<vision_core::InferIntent> supported_intents() const override;
 
     size_t expected_sequence_size() const override;
+    std::vector<int> expected_sequence_shape() const override;
 
     std::vector<std::string> get_sequence_class_names() const override;
 

@@ -26,7 +26,8 @@ public:
     ~CLIP();
 
     // Encode each prompt into a feature vector. Result[i] is the embedding of texts[i].
-    std::vector<std::vector<float>> encode(const std::vector<std::string>& texts);
+    std::vector<std::vector<float>> encode(
+        const std::vector<std::string>& texts, double& model_infer_ms);
 
 private:
     std::unique_ptr<vision_common::ITokenizer> tokenizer_;

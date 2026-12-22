@@ -49,6 +49,7 @@ public:
     std::vector<vision_core::InferIntent> supported_intents() const override;
 
     size_t expected_sequence_size() const override;
+    std::vector<int> expected_sequence_shape() const override;
 
     std::vector<std::string> get_sequence_class_names() const override;
 

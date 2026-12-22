@@ -363,12 +363,18 @@ vision::LocalFeatures SuperPointExtractor::extract(
         bgr.rows,
         feature_type_);
     const auto postprocess_end = std::chrono::steady_clock::now();
+    outputs.clear();
+    const auto outputs_released = std::chrono::steady_clock::now();
     set_runtime_postprocess_ms(
         std::chrono::duration<double, std::milli>(
             postprocess_end - postprocess_begin).count());
     set_runtime_total_ms(
         std::chrono::duration<double, std::milli>(
-            postprocess_end - total_begin).count());
+            outputs_released - total_begin).count());
+    add_runtime_component_timing(
+        "output.release",
+        std::chrono::duration<double, std::milli>(
+            outputs_released - postprocess_end).count());
     return result;
 }
 

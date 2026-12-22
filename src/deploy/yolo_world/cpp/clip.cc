@@ -9,6 +9,7 @@
 
 #include "clip.hpp"
 
+#include <chrono>
 #include <cstdint>
 #include <utility>
 #include <vector>
@@ -50,7 +51,9 @@ CLIP::CLIP(const std::string& text_model_path, const std::string& bpe_merges_pat
 
 CLIP::~CLIP() = default;
 
-std::vector<std::vector<float>> CLIP::encode(const std::vector<std::string>& texts) {
+std::vector<std::vector<float>> CLIP::encode(
+    const std::vector<std::string>& texts, double& model_infer_ms) {
+    model_infer_ms = 0.0;
     std::vector<std::vector<float>> result;
     result.reserve(texts.size());
 
@@ -69,9 +72,13 @@ std::vector<std::vector<float>> CLIP::encode(const std::vector<std::string>& tex
         Ort::Value input_tensor = Ort::Value::CreateTensor<int64_t>(
             memory_info, token.data(), token.size(), input_shape.data(), input_shape.size());
 
+        const auto infer_begin = std::chrono::steady_clock::now();
         std::vector<Ort::Value> outputs = session_->Run(
             Ort::RunOptions{nullptr}, input_names_.data(), &input_tensor, 1,
             output_names_.data(), output_names_.size());
+        const auto infer_end = std::chrono::steady_clock::now();
+        model_infer_ms += std::chrono::duration<double, std::milli>(
+            infer_end - infer_begin).count();
 
         const float* data = outputs[0].GetTensorData<float>();
         auto shape = outputs[0].GetTensorTypeAndShapeInfo().GetShape();

@@ -509,6 +509,7 @@ InferResponse BaseModel::Run(const InferRequest& request)
     case InferIntent::kMonocularDepth:
     case InferIntent::kExtractLocalFeatures:
     case InferIntent::kSuperResolution:
+    case InferIntent::kEnhanceImage:
         input_matches = std::holds_alternative<ImageInput>(request.input);
         break;
     }
@@ -542,6 +543,7 @@ InferResponse BaseModel::unsupported_intent_response(
         case InferIntent::kExtractLocalFeatures: return "kExtractLocalFeatures";
         case InferIntent::kMatchLocalFeatures: return "kMatchLocalFeatures";
         case InferIntent::kSuperResolution: return "kSuperResolution";
+        case InferIntent::kEnhanceImage: return "kEnhanceImage";
         }
         return "unknown";
     };

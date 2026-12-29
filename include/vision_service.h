@@ -146,6 +146,13 @@ struct SuperResolution {
     int label = -1;
 };
 
+// Enhanced image, owned by the result. Its dimensions follow the model output.
+struct ImageEnhancement {
+    std::shared_ptr<cv::Mat> image;  // CV_8UC3 BGR
+    float score = 1.0f;
+    int label = -1;
+};
+
 // Sparse local image features. Descriptors are row-major:
 // keypoints.size() x descriptor_dim.
 struct LocalFeatures {
@@ -187,7 +194,8 @@ using Result = std::variant<
     LocalFeatures,
     FeatureMatch,
     OrientedDetection,
-    SuperResolution>;
+    SuperResolution,
+    ImageEnhancement>;
 
 using ResultList = std::vector<Result>;
 

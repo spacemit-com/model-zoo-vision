@@ -90,6 +90,10 @@ PyFlatResult ToFlatResult(const vision::Result& r) {
         if (sr->image) {
             out.image = *sr->image;
         }
+    } else if (const auto* enhanced = std::get_if<vision::ImageEnhancement>(&r)) {
+        if (enhanced->image) {
+            out.image = *enhanced->image;
+        }
     } else if (const vision::LocalFeatures* f =
                 std::get_if<vision::LocalFeatures>(&r)) {
         out.keypoints = f->keypoints;

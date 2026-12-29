@@ -77,6 +77,7 @@ enum class InferIntent {
     kExtractLocalFeatures,
     kMatchLocalFeatures,
     kSuperResolution,
+    kEnhanceImage,
 };
 
 // Unified inference-time parameters: nonpositive floats and negative integers

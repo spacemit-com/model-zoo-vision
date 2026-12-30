@@ -90,6 +90,17 @@ configure_vision_cpp_test(
     vision_mobilesam_prompt_contract_test
     unit/models/mobilesam_prompt_contract_test.cpp
 )
+configure_vision_cpp_test(
+    vision_deeplabv3_postprocess_test
+    unit/models/deeplabv3_postprocess_test.cpp
+)
+target_include_directories(vision_deeplabv3_postprocess_test PRIVATE
+    ${VISION_ROOT}/src
+)
+add_test(
+    NAME vision_deeplabv3_postprocess
+    COMMAND vision_deeplabv3_postprocess_test
+)
 add_test(
     NAME vision_mobilesam_prompt_contract
     COMMAND vision_mobilesam_prompt_contract_test

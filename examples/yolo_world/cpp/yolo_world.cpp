@@ -97,8 +97,8 @@ int main(int argc, char* argv[]) {
     request.image = img;
     request.prompts = prompts;  // empty -> use yaml default vocabulary
 
-    VisionServiceResponse response;
-    VisionServiceStatus ret = service->Infer(request, &response);
+    VisionServiceLabeledResponse response;
+    VisionServiceStatus ret = service->Infer(request, response);
     if (ret != VISION_SERVICE_OK) {
         std::cerr << "Error: " << service->LastError() << std::endl;
         return 1;
@@ -118,7 +118,7 @@ int main(int argc, char* argv[]) {
                 << "," << box.x2 << "," << box.y2 << "]" << std::endl;
         }
         cv::Mat vis;
-        if (service->Draw(img, response, &vis) != VISION_SERVICE_OK || vis.empty()) {
+        if (service->DrawLabeled(img, response, &vis) != VISION_SERVICE_OK || vis.empty()) {
             std::cerr << "Draw failed: " << service->LastError() << "; saving original image"
                 << std::endl;
             vis = img;

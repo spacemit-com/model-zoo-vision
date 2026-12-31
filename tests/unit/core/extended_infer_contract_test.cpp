@@ -56,6 +56,10 @@ public:
         return {vision_core::ModelCapability::kDraw};
     }
 
+    std::vector<std::string> get_dynamic_class_names() const override {
+        return active_class_names_;
+    }
+
     vision_core::InferResponse RunImpl(
         const vision_core::InferRequest& request) override {
         vision_core::InferResponse response;
@@ -88,6 +92,9 @@ public:
             return response;
         }
 
+        if (!request.params.prompts.empty()) {
+            active_class_names_ = request.params.prompts;
+        }
         const auto& image = std::get<vision_core::ImageInput>(request.input);
         vision::Tracking tracking;
         tracking.bbox = image.initial_bbox;
@@ -95,6 +102,9 @@ public:
         response.results.emplace_back(std::move(tracking));
         return response;
     }
+
+private:
+    std::vector<std::string> active_class_names_;
 };
 
 vision_core::ModelRegistrar<ExtendedProbeModel> registrar(
@@ -180,8 +190,10 @@ int main() {
                 response.results.front()),
         "stereo inference should return Disparity");
     cv::Mat drawn;
+    const auto draw_response = &VisionService::Draw;
     check(
-        service->Draw(stereo.image, response, &drawn) == VISION_SERVICE_OK,
+        ((*service).*draw_response)(stereo.image, response, &drawn) ==
+            VISION_SERVICE_OK,
         "disparity result should support Draw");
     check(
         drawn.type() == CV_8UC3 && drawn.size() == stereo.image.size(),
@@ -254,6 +266,39 @@ int main() {
         service->Infer(bad_tracking, &response) ==
             VISION_SERVICE_INVALID_ARGUMENT,
         "zero-width tracking initialization should be rejected");
+
+    VisionServiceRequest prompted;
+    prompted.image = bad_tracking.image;
+    prompted.prompts = {"person", "bus"};
+    VisionServiceLabeledResponse original;
+    check(
+        service->Infer(prompted, &original) == VISION_SERVICE_OK &&
+            original.class_names == prompted.prompts,
+        "labeled response pointer should capture the prompt vocabulary");
+
+    prompted.prompts = {"bus", "person"};
+    VisionServiceLabeledResponse latest;
+    check(
+        service->Infer(prompted, &latest) == VISION_SERVICE_OK &&
+            latest.class_names == prompted.prompts &&
+            original.class_names == std::vector<std::string>{"person", "bus"},
+        "changing prompts should keep the earlier response's vocabulary");
+    check(
+        service->Infer(prompted.image, &latest) == VISION_SERVICE_OK &&
+            latest.class_names == prompted.prompts,
+        "cv::Mat inference should capture names through the pointer");
+    check(
+        service->Infer(std::string{}, &latest) ==
+            VISION_SERVICE_INVALID_ARGUMENT &&
+            latest.class_names.empty(),
+        "file inference failure should clear the labeled response vocabulary");
+    VisionServiceLabeledResponse* null_labeled = nullptr;
+    check(
+        service->Infer(prompted, null_labeled) ==
+            VISION_SERVICE_INVALID_ARGUMENT &&
+            service->Infer(prompted, nullptr) ==
+                VISION_SERVICE_INVALID_ARGUMENT,
+        "typed and untyped null responses should return invalid argument");
 
     const vision::Result result = vision::FeatureMatch{};
     check(vision::get_label(result) == -1, "FeatureMatch label should default to -1");

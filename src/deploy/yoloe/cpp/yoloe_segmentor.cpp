@@ -407,7 +407,8 @@ YoloeSegmentor::segment_input_with_prompts(
     const std::vector<std::string>& prompts,
     float conf_threshold,
     float iou_threshold, int max_det, float mask_threshold) {
-    vision_common::mask_logit_threshold(mask_threshold);
+    mask_threshold = vision_core::resolve_probability_threshold(
+        mask_threshold, 0.5f, "mask_threshold");
     if (max_det < 0) max_det = max_det_;
     if (input.image.empty()) {
         throw std::runtime_error("YoloeSegmentor: input image is empty");

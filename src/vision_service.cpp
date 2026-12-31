@@ -37,6 +37,9 @@ struct VisionService::Impl {
     std::unique_ptr<vision_core::BaseModel> model;
     std::string config_path;
     std::vector<std::string> labels;
+    // An engaged, empty value means a vocabulary change made legacy results
+    // ambiguous. Only responses with their own snapshot can draw names then.
+    std::optional<std::vector<std::string>> legacy_dynamic_class_names;
     std::unordered_map<std::string, std::string> config_values;
     VisionServiceTimingOptions timing_options;
     VisionServiceTiming last_timing;
@@ -234,6 +237,9 @@ std::string ValidatePublicImage(
     if (image.empty()) {
         return field_name + " must not be empty";
     }
+    if (image.dims != 2) {
+        return field_name + " must be a 2-D cv::Mat";
+    }
     if (format == VisionPixelFormat::BGR8) {
         if (image.type() != CV_8UC3) {
             return field_name + " BGR8 image must have type CV_8UC3";
@@ -279,6 +285,7 @@ void VisionService::Release() {
     }
     impl_->model.reset();
     impl_->labels.clear();
+    impl_->legacy_dynamic_class_names.reset();
     impl_->config_values.clear();
     ResetAllTiming(&impl_->last_timing);
     impl_->last_profile.components.clear();
@@ -370,12 +377,28 @@ const std::string& VisionService::LastError() const {
 VisionServiceStatus VisionService::Infer(
     const VisionServiceRequest& request,
     VisionServiceResponse* response) {
+    return InferImpl(request, response, nullptr);
+}
+
+VisionServiceStatus VisionService::Infer(
+    const VisionServiceRequest& request,
+    VisionServiceLabeledResponse& response) {
+    return InferImpl(request, &response, &response.class_names);
+}
+
+VisionServiceStatus VisionService::InferImpl(
+    const VisionServiceRequest& request,
+    VisionServiceResponse* response,
+    std::vector<std::string>* class_names) {
     if (response == nullptr) {
         return SetError(VISION_SERVICE_INVALID_ARGUMENT, "response must not be null");
     }
     response->results.clear();
     response->ok = false;
     response->error_message.clear();
+    if (class_names != nullptr) {
+        class_names->clear();
+    }
 
     if (impl_ == nullptr || impl_->model == nullptr) {
         const std::string msg = "service/model must not be null";
@@ -597,6 +620,22 @@ VisionServiceStatus VisionService::Infer(
                 internal_response.error_message);
         }
 
+        if (impl_->labels.empty()) {
+            auto& legacy_names = impl_->legacy_dynamic_class_names;
+            if (class_names != nullptr || !legacy_names ||
+                !legacy_names->empty()) {
+                auto names = model->get_dynamic_class_names();
+                if (!legacy_names && !names.empty()) {
+                    legacy_names = names;
+                } else if (legacy_names && *legacy_names != names) {
+                    legacy_names->clear();
+                }
+                if (class_names != nullptr) {
+                    *class_names = std::move(names);
+                }
+            }
+        }
+
         // Internal ModelResult is an alias of vision::Result; move directly.
         response->results = std::move(internal_response.results);
         response->ok = true;
@@ -654,6 +693,8 @@ VisionServiceStatus VisionService::Infer(
 
         last_error_.clear();
         return VISION_SERVICE_OK;
+    } catch (const vision_core::InvalidInferParameter& e) {
+        return invalid(e.what());
     } catch (const std::exception& e) {
         response->error_message = e.what();
         return SetError(VISION_SERVICE_INFER_FAILED, e.what());
@@ -667,11 +708,29 @@ VisionServiceStatus VisionService::Infer(
     const std::string& image_path,
     VisionServiceResponse* response,
     const VisionServiceInferParams& params) {
+    return InferFile(image_path, response, params, nullptr);
+}
+
+VisionServiceStatus VisionService::Infer(
+    const std::string& image_path,
+    VisionServiceLabeledResponse& response,
+    const VisionServiceInferParams& params) {
+    return InferFile(image_path, &response, params, &response.class_names);
+}
+
+VisionServiceStatus VisionService::InferFile(
+    const std::string& image_path,
+    VisionServiceResponse* response,
+    const VisionServiceInferParams& params,
+    std::vector<std::string>* class_names) {
     if (response == nullptr) {
         return SetError(VISION_SERVICE_INVALID_ARGUMENT, "response must not be null");
     }
     response->results.clear();
     response->ok = false;
+    if (class_names != nullptr) {
+        class_names->clear();
+    }
     if (image_path.empty()) {
         response->error_message = "image_path must not be empty";
         return SetError(VISION_SERVICE_INVALID_ARGUMENT, response->error_message);
@@ -684,12 +743,22 @@ VisionServiceStatus VisionService::Infer(
     VisionServiceRequest request;
     request.image = image;
     request.params = params;
-    return Infer(request, response);
+    return InferImpl(request, response, class_names);
 }
 
 VisionServiceStatus VisionService::Infer(
     const cv::Mat& image,
     VisionServiceResponse* response,
+    const VisionServiceInferParams& params) {
+    VisionServiceRequest request;
+    request.image = image;
+    request.params = params;
+    return Infer(request, response);
+}
+
+VisionServiceStatus VisionService::Infer(
+    const cv::Mat& image,
+    VisionServiceLabeledResponse& response,
     const VisionServiceInferParams& params) {
     VisionServiceRequest request;
     request.image = image;
@@ -775,6 +844,23 @@ float VisionService::EmbeddingSimilarity(const std::vector<float>& embedding_a,
 VisionServiceStatus VisionService::Draw(const cv::Mat& image,
                                         const VisionServiceResponse& response,
                                         cv::Mat* out_image) {
+    const auto* dynamic_names = impl_ && impl_->legacy_dynamic_class_names
+        ? &*impl_->legacy_dynamic_class_names : nullptr;
+    return DrawImpl(image, response, dynamic_names, out_image);
+}
+
+VisionServiceStatus VisionService::DrawLabeled(
+    const cv::Mat& image,
+    const VisionServiceLabeledResponse& response,
+    cv::Mat* out_image) {
+    return DrawImpl(image, response, &response.class_names, out_image);
+}
+
+VisionServiceStatus VisionService::DrawImpl(
+    const cv::Mat& image,
+    const VisionServiceResponse& response,
+    const std::vector<std::string>* dynamic_class_names,
+    cv::Mat* out_image) {
     if (impl_ == nullptr || impl_->model == nullptr) {
         return SetError(VISION_SERVICE_INVALID_ARGUMENT, "service/model must not be null");
     }
@@ -783,6 +869,10 @@ VisionServiceStatus VisionService::Draw(const cv::Mat& image,
     }
     if (image.empty()) {
         return SetError(VISION_SERVICE_INVALID_ARGUMENT, "image must not be empty");
+    }
+    if (image.dims != 2) {
+        return SetError(VISION_SERVICE_INVALID_ARGUMENT,
+            "image must be a 2-D cv::Mat");
     }
     if (image.channels() != 3) {
         return SetError(VISION_SERVICE_INVALID_ARGUMENT, "image must be 3-channel BGR");
@@ -803,10 +893,9 @@ VisionServiceStatus VisionService::Draw(const cv::Mat& image,
             : std::chrono::steady_clock::time_point{};
         *out_image = image.clone();
 
-        // Prefer static config labels; fall back to runtime model-provided
-        // labels (e.g. YOLO-World prompts) so boxes show names, not "Class N".
-        const std::vector<std::string>& draw_labels =
-            !impl_->labels.empty() ? impl_->labels : impl_->model->get_dynamic_class_names();
+        const auto& draw_labels =
+            impl_->labels.empty() && dynamic_class_names != nullptr
+                ? *dynamic_class_names : impl_->labels;
 
         // draw_results handles ModelResult variants (alias of vision::Result).
         vision_common::draw_results(*out_image, response.results, draw_labels);

@@ -100,12 +100,17 @@ struct InferParams {
     std::vector<vision::VisualPrompt> visual_prompts;
 };
 
+class InvalidInferParameter : public std::invalid_argument {
+public:
+    using std::invalid_argument::invalid_argument;
+};
+
 // For probability-valued overrides only. Nonpositive finite values preserve
 // the model default; score domains such as RTMPose use their own validation.
 inline float resolve_probability_threshold(
     float value, float default_value, const char* name) {
     if (!std::isfinite(value) || value > 1.0f) {
-        throw std::invalid_argument(
+        throw InvalidInferParameter(
             std::string(name) + " must be finite and <= 1 (<= 0 uses the model default)");
     }
     return value > 0.0f ? value : default_value;

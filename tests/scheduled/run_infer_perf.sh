@@ -4,9 +4,8 @@
 #
 # Scheduled performance collection via vision_infer_benchmark.
 #
-# Default behavior: iterate every examples/*/config/*.yaml, run the benchmark
-# for each model family using the image/video declared in that config, and
-# additionally test sibling weights of the same family (e.g. yolov8n/s/m).
+# Default behavior: benchmark the weight and input declared in each
+# examples/*/config/*.yaml. Use --model-path with --config for other weights.
 # Missing models are reported and skipped, not failed.
 #
 # Single-model mode: pass --config (and optionally --model-path/--image) or set
@@ -41,8 +40,8 @@ usage() {
   cat <<'EOF'
 Usage: run_infer_perf.sh [options]
 
-Default (no --config): benchmark every model family under examples/*/config/*.yaml,
-plus sibling weights of the same family. Missing models are skipped with a note.
+Default (no --config): benchmark the configured weight for every YAML under
+examples/*/config/. Missing models are skipped with a note.
 
 Options:
   --config <yaml>      Benchmark only this config (single-model mode).
@@ -76,15 +75,13 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-# First entry is the primary model; remaining entries are configured auxiliaries.
-CONFIG_PATHS=()
+CONFIG_MODEL_PATH=""
 
-load_config_paths() {
-  # Parse once per config, preserving quoted paths, aliases and flow mappings.
+load_model_path() {
   local cfg="$1"
   local parser_pid
-  CONFIG_PATHS=()
-  mapfile -d '' -t CONFIG_PATHS < <(python3 - "$cfg" <<'PY'
+  CONFIG_MODEL_PATH=""
+  IFS= read -r -d '' CONFIG_MODEL_PATH < <(python3 - "$cfg" <<'PY'
 import os
 import sys
 
@@ -93,14 +90,6 @@ try:
 except ImportError:
     print("ERROR: PyYAML is required; install it with python3 -m pip install PyYAML", file=sys.stderr)
     sys.exit(1)
-
-
-def model_path(value, name):
-    if value is None:
-        return ""
-    if not isinstance(value, str) or "\0" in value:
-        raise ValueError(f"{name} must be a path string")
-    return os.path.expanduser(value)
 
 
 try:
@@ -115,44 +104,20 @@ try:
         params = {}
     if not isinstance(params, dict):
         raise ValueError("default_params must be a YAML mapping")
-    paths = [model_path(config.get("model_path"), "model_path")]
-    for key, value in params.items():
-        if isinstance(key, str) and key.endswith("_path"):
-            paths.append(model_path(value, f"default_params.{key}"))
-    sys.stdout.buffer.write(b"".join(path.encode("utf-8") + b"\0" for path in paths))
+    path = config.get("model_path")
+    if path is None:
+        path = ""
+    if not isinstance(path, str) or "\0" in path:
+        raise ValueError("model_path must be a path string")
+    sys.stdout.buffer.write(os.fsencode(os.path.expanduser(path)) + b"\0")
 except (OSError, UnicodeError, ValueError, yaml.YAMLError) as error:
-    print(f"ERROR: cannot read model paths from {sys.argv[1]}: {error}", file=sys.stderr)
+    print(f"ERROR: cannot read model_path from {sys.argv[1]}: {error}", file=sys.stderr)
     sys.exit(1)
 PY
   )
   parser_pid=$!
-  # Process-substitution failures do not propagate through mapfile itself.
-  if ! wait "$parser_pid"; then
-    CONFIG_PATHS=()
-    return 1
-  fi
-}
-
-sibling_weights() {
-  # Keep alternate primary weights, but not explicitly configured auxiliaries.
-  local model="$1"
-  local dir
-  dir="$(dirname "$model")"
-  [[ -d "$dir" ]] || return 0
-  local f auxiliary is_auxiliary
-  for f in "$dir"/*.onnx; do
-    [[ -e "$f" ]] || continue
-    [[ "$f" -ef "$model" ]] && continue
-    is_auxiliary=0
-    for auxiliary in "${CONFIG_PATHS[@]:1}"; do
-      if [[ "$f" -ef "$auxiliary" ]]; then
-        is_auxiliary=1
-        break
-      fi
-    done
-    [[ "$is_auxiliary" -eq 1 ]] && continue
-    echo "$f"
-  done
+  # The parser's exit code must propagate out of process substitution.
+  wait "$parser_pid"
 }
 
 find_benchmark() {
@@ -213,7 +178,7 @@ run_one_model() {
   # Resolve the model that will actually be used (override or config default).
   local effective_model="$model"
   if [[ -z "$effective_model" ]]; then
-    effective_model="${CONFIG_PATHS[0]}"
+    effective_model="$CONFIG_MODEL_PATH"
   fi
 
   if [[ -z "$effective_model" ]]; then
@@ -273,12 +238,12 @@ list_models() {
   local cfg model status failed=0
   for cfg in examples/*/config/*.yaml; do
     [[ -e "$cfg" ]] || continue
-    if ! load_config_paths "$cfg"; then
+    if ! load_model_path "$cfg"; then
       printf '  %-42s -> ERROR (invalid config)\n' "$cfg"
       failed=1
       continue
     fi
-    model="${CONFIG_PATHS[0]}"
+    model="$CONFIG_MODEL_PATH"
     if [[ -z "$model" ]]; then
       status="NO model_path"
     elif [[ -f "$model" ]]; then
@@ -287,14 +252,6 @@ list_models() {
       status="MISSING"
     fi
     printf '  %-42s -> %-9s %s\n' "$cfg" "$status" "${model/#$HOME/~}"
-    # A+ : list sibling weights present in the same family dir
-    if [[ -n "$model" ]]; then
-      local sib
-      while IFS= read -r sib; do
-        [[ -z "$sib" ]] && continue
-        printf '  %-42s    + sibling %s\n' "" "${sib/#$HOME/~}"
-      done < <(sibling_weights "$model")
-    fi
   done
   return "$failed"
 }
@@ -302,6 +259,11 @@ list_models() {
 if [[ "$LIST_ONLY" -eq 1 ]]; then
   list_models
   exit $?
+fi
+
+if [[ -n "$MODEL" && -z "$CONFIG" ]]; then
+  echo "ERROR: a model path override requires --config or VISION_PERF_CONFIG." >&2
+  exit 1
 fi
 
 # ---- locate benchmark + libs ----
@@ -326,31 +288,22 @@ RAW_LOG="tests/output/infer_perf_raw.log"
 
 # ---- single-model mode (explicit --config) ----
 if [[ -n "$CONFIG" ]]; then
-  load_config_paths "$CONFIG" || exit 1
+  load_model_path "$CONFIG" || exit 1
   label="$(basename "$(dirname "$(dirname "$CONFIG")")")"
   run_one_model "$label" "$CONFIG" "$MODEL" "$IMAGE"
 else
-  # ---- default: iterate every config family (+ sibling weights) ----
+  # ---- default: benchmark the model declared in each config ----
   for cfg in examples/*/config/*.yaml; do
     [[ -e "$cfg" ]] || continue
     label="$(basename "$(dirname "$(dirname "$cfg")")")"
-    if ! load_config_paths "$cfg"; then
+    if ! load_model_path "$cfg"; then
       TOTAL=$((TOTAL + 1))
       FAILED=$((FAILED + 1))
       echo "[FAIL] $label: cannot read config ($cfg)"
       printf '%-22s | %-44s | %-10s | %s\n' "$label" "(invalid config)" "FAIL" "$cfg" >> "$SUMMARY"
       continue
     fi
-    default_model="${CONFIG_PATHS[0]}"
-    # Primary weight (config default).
     run_one_model "$label" "$cfg" "" "$IMAGE"
-    # A+ sibling weights of the same family (only if default model exists).
-    if [[ -n "$default_model" && -f "$default_model" ]]; then
-      while IFS= read -r sib; do
-        [[ -z "$sib" ]] && continue
-        run_one_model "${label}:$(basename "$sib" .q.onnx)" "$cfg" "$sib" "$IMAGE"
-      done < <(sibling_weights "$default_model")
-    fi
   done
 fi
 

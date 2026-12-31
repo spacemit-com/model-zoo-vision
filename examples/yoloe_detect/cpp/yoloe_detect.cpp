@@ -145,8 +145,8 @@ int main(int argc, char** argv) {
         request.prompts = texts;
         if (mode != "text")
             request.visual_prompts = load_visuals(visuals);
-        VisionServiceResponse response;
-        if (service->Infer(request, &response) != VISION_SERVICE_OK) {
+        VisionServiceLabeledResponse response;
+        if (service->Infer(request, response) != VISION_SERVICE_OK) {
             throw std::runtime_error(service->LastError());
         }
         const auto names = service->GetClassNames();
@@ -158,7 +158,7 @@ int main(int argc, char** argv) {
                         << detection.bbox.y2 << "]\n";
         }
         cv::Mat drawn;
-        if (service->Draw(request.image, response, &drawn) != VISION_SERVICE_OK) {
+        if (service->DrawLabeled(request.image, response, &drawn) != VISION_SERVICE_OK) {
             throw std::runtime_error(service->LastError());
         }
         if (!cv::imwrite(output, drawn))

@@ -195,7 +195,11 @@ class VisionServiceNative:
         image_or_path: Union[str, npt.NDArray[np.uint8]],
         params: Optional[object] = None,
     ) -> Tuple[object, object]:
-        """Unified inference entry point; returns ``(status, VisionServiceResponse)``."""
+        """Return ``(status, VisionServiceResponse)``.
+
+        Open-vocabulary responses capture their class names in
+        ``response.class_names``.
+        """
         if params is None:
             params = VisionServiceInferParams()
         if isinstance(image_or_path, str):
@@ -431,6 +435,7 @@ class VisionServiceNative:
 
     @_serialized
     def get_class_names(self) -> List[str]:
+        """Return the configured class names or the currently active vocabulary."""
         return self._svc.get_class_names()
 
     @_serialized
@@ -449,6 +454,7 @@ class VisionServiceNative:
         image_bgr_uint8: npt.NDArray[np.uint8],
         response: Optional[object] = None,
     ) -> Tuple[object, npt.NDArray[np.uint8]]:
+        """Draw the supplied or last successful response using its saved vocabulary."""
         arr = np.ascontiguousarray(image_bgr_uint8)
         if arr.dtype != np.uint8:
             raise TypeError("image must be uint8 BGR (HxWx3)")

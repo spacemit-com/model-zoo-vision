@@ -328,6 +328,12 @@ struct VisionServiceResponse {
     std::string error_message;
 };
 
+// Captures the vocabulary for open-vocabulary results. Fixed labels still
+// come from the service's configuration.
+struct VisionServiceLabeledResponse : VisionServiceResponse {
+    std::vector<std::string> class_names;
+};
+
 struct VisionServiceProfileEntry {
     // Naming contract: repeated calls to the same logical model instance use
     // the same name; different roles or model instances use distinct names.
@@ -434,6 +440,55 @@ public:
         VisionServiceResponse* response,
         const VisionServiceInferParams& params = {});
 
+    // Use these overloads when saving open-vocabulary results for later use.
+    VisionServiceStatus Infer(
+        const VisionServiceRequest& request,
+        VisionServiceLabeledResponse& response);
+    VisionServiceStatus Infer(
+        const std::string& image_path,
+        VisionServiceLabeledResponse& response,
+        const VisionServiceInferParams& params = {});
+    VisionServiceStatus Infer(
+        const cv::Mat& image,
+        VisionServiceLabeledResponse& response,
+        const VisionServiceInferParams& params = {});
+
+    // Deduce the pointed-to type so a bare nullptr still selects the
+    // original overload and returns its normal invalid-argument status.
+    template <typename Response,
+        std::enable_if_t<std::is_convertible_v<
+            Response*, VisionServiceLabeledResponse*>, int> = 0>
+    VisionServiceStatus Infer(
+        const VisionServiceRequest& request, Response* response) {
+        return response
+            ? Infer(request, *response)
+            : Infer(request, static_cast<VisionServiceResponse*>(nullptr));
+    }
+
+    template <typename Response,
+        std::enable_if_t<std::is_convertible_v<
+            Response*, VisionServiceLabeledResponse*>, int> = 0>
+    VisionServiceStatus Infer(
+        const std::string& image_path, Response* response,
+        const VisionServiceInferParams& params = {}) {
+        return response
+            ? Infer(image_path, *response, params)
+            : Infer(image_path, static_cast<VisionServiceResponse*>(nullptr),
+                params);
+    }
+
+    template <typename Response,
+        std::enable_if_t<std::is_convertible_v<
+            Response*, VisionServiceLabeledResponse*>, int> = 0>
+    VisionServiceStatus Infer(
+        const cv::Mat& image, Response* response,
+        const VisionServiceInferParams& params = {}) {
+        return response
+            ? Infer(image, *response, params)
+            : Infer(image, static_cast<VisionServiceResponse*>(nullptr),
+                params);
+    }
+
     /**
      * @brief Encode a text string into an embedding vector (multimodal models).
      * @thread_safety NOT thread-safe.
@@ -452,8 +507,8 @@ public:
     /**
      * @brief Draw inference results on an image.
      *
-     * Stateless: the results to draw are passed explicitly, so this is
-     * re-entrant and not coupled to the last Infer() call.
+     * Dynamic names are used while all successful inferences have used the
+     * same vocabulary. Use DrawLabeled() to draw a saved vocabulary.
      * A successful empty response produces an unchanged image copy;
      * a failed response is rejected.
      *
@@ -462,6 +517,14 @@ public:
     VisionServiceStatus Draw(
         const cv::Mat& image,
         const VisionServiceResponse& response,
+        cv::Mat* out_image);
+    /**
+     * @brief Draw inference results using the response's saved vocabulary.
+     * @thread_safety NOT thread-safe. Do not call concurrently on the same instance.
+     */
+    VisionServiceStatus DrawLabeled(
+        const cv::Mat& image,
+        const VisionServiceLabeledResponse& response,
         cv::Mat* out_image);
 
     /**
@@ -520,10 +583,11 @@ public:
     std::string GetConfigPathValue(const std::string& config_key);
 
     /**
-     * @brief Get the class-name table loaded from the model's config
-     *        (label_file_path). Empty if the config declares no labels.
-     *        Index into it with a result's `label` to get a human-readable name.
-     * @thread_safety Thread-safe after construction.
+     * @brief Get the configured class names or the currently active vocabulary.
+     *        Use VisionServiceLabeledResponse::class_names for older results
+     *        from a model with a changing vocabulary.
+     * @thread_safety Do not call concurrently with inference on the same
+     *        instance when the model uses a dynamic vocabulary.
      */
     std::vector<std::string> GetClassNames() const;
 
@@ -538,6 +602,20 @@ public:
 private:
     VisionService() = default;
 
+    VisionServiceStatus InferImpl(
+        const VisionServiceRequest& request,
+        VisionServiceResponse* response,
+        std::vector<std::string>* class_names);
+    VisionServiceStatus InferFile(
+        const std::string& image_path,
+        VisionServiceResponse* response,
+        const VisionServiceInferParams& params,
+        std::vector<std::string>* class_names);
+    VisionServiceStatus DrawImpl(
+        const cv::Mat& image,
+        const VisionServiceResponse& response,
+        const std::vector<std::string>* dynamic_class_names,
+        cv::Mat* out_image);
     VisionServiceStatus SetError(VisionServiceStatus code, const std::string& message);
 
     struct Impl;

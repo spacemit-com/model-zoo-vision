@@ -123,7 +123,7 @@ std::vector<PyFlatResult> FlattenResults(const vision::ResultList& results) {
 
 // Python responses are immutable after inference. Cache the owned flat
 // snapshot once; returned flat objects and NumPy properties remain copies.
-struct PyResponse : VisionServiceResponse {
+struct PyResponse : VisionServiceLabeledResponse {
     const std::vector<PyFlatResult>& FlatResults() const {
         if (!flat_results_) flat_results_ = FlattenResults(results);
         return *flat_results_;
@@ -421,6 +421,7 @@ PYBIND11_MODULE(_vision_service_cpp, m) {
         .def(py::init<>())
         .def_readonly("ok", &VisionServiceResponse::ok)
         .def_readonly("error_message", &VisionServiceResponse::error_message)
+        .def_readonly("class_names", &VisionServiceLabeledResponse::class_names)
         .def_property_readonly(
             "flat_results",
             [](const PyResponse& r) { return r.FlatResults(); })
@@ -475,7 +476,7 @@ PYBIND11_MODULE(_vision_service_cpp, m) {
                 PyResponse response;
                 const auto options = params;
                 const VisionServiceStatus st = CallWithoutGil([&] {
-                    return self.Infer(path, &response, options);
+                    return self.Infer(path, response, options);
                 });
                 return py::make_tuple(st, std::move(response));
             },
@@ -488,7 +489,7 @@ PYBIND11_MODULE(_vision_service_cpp, m) {
                 PyResponse response;
                 const auto options = params;
                 const VisionServiceStatus st = CallWithoutGil([&] {
-                    return self.Infer(mat, &response, options);
+                    return self.Infer(mat, response, options);
                 });
                 return py::make_tuple(st, std::move(response));
             },
@@ -503,7 +504,7 @@ PYBIND11_MODULE(_vision_service_cpp, m) {
                 const auto options = MakeParams(conf, iou, params);
                 const VisionServiceStatus st =
                     CallWithoutGil([&] {
-                        return self.Infer(path, &response, options);
+                        return self.Infer(path, response, options);
                     });
                 return MakeFlatResponse(st, std::move(response));
             },
@@ -522,7 +523,7 @@ PYBIND11_MODULE(_vision_service_cpp, m) {
                 const auto options = MakeParams(conf, iou, params);
                 const VisionServiceStatus st =
                     CallWithoutGil([&] {
-                        return self.Infer(mat, &response, options);
+                        return self.Infer(mat, response, options);
                     });
                 return MakeFlatResponse(st, std::move(response));
             },
@@ -546,7 +547,7 @@ PYBIND11_MODULE(_vision_service_cpp, m) {
                 request.params = MakeParams(conf, iou, params);
                 PyResponse response;
                 const VisionServiceStatus st = CallWithoutGil([&] {
-                    return self.Infer(request, &response);
+                    return self.Infer(request, response);
                 });
                 return MakeFlatResponse(st, std::move(response));
             },
@@ -594,7 +595,7 @@ PYBIND11_MODULE(_vision_service_cpp, m) {
                 }
                 PyResponse response;
                 const auto status = CallWithoutGil([&] {
-                    return self.Infer(request, &response);
+                    return self.Infer(request, response);
                 });
                 return MakeFlatResponse(status, std::move(response));
             },
@@ -621,7 +622,7 @@ PYBIND11_MODULE(_vision_service_cpp, m) {
                 request.point_labels = labels;
                 PyResponse response;
                 const auto status = CallWithoutGil([&] {
-                    return self.Infer(request, &response);
+                    return self.Infer(request, response);
                 });
                 return MakeFlatResponse(status, std::move(response));
             },
@@ -643,7 +644,7 @@ PYBIND11_MODULE(_vision_service_cpp, m) {
                 PyResponse response;
                 const VisionServiceStatus status =
                     CallWithoutGil([&] {
-                        return self.Infer(request, &response);
+                        return self.Infer(request, response);
                     });
                 py::object disparity = ExtractDenseMap<vision::Disparity>(
                     status, response, "infer_stereo", "Disparity");
@@ -658,7 +659,7 @@ PYBIND11_MODULE(_vision_service_cpp, m) {
                 PyResponse response;
                 const VisionServiceStatus status =
                     CallWithoutGil([&] {
-                        return self.Infer(mat, &response);
+                        return self.Infer(mat, response);
                     });
                 py::object depth = ExtractDenseMap<vision::DepthMap>(
                     status, response, "infer_depth", "DepthMap");
@@ -672,7 +673,7 @@ PYBIND11_MODULE(_vision_service_cpp, m) {
                 PyResponse response;
                 const VisionServiceStatus status =
                     CallWithoutGil([&] {
-                        return self.Infer(mat, &response);
+                        return self.Infer(mat, response);
                     });
                 vision::LocalFeatures features;
                 const auto* value = RequireSingleResult<vision::LocalFeatures>(
@@ -694,7 +695,7 @@ PYBIND11_MODULE(_vision_service_cpp, m) {
                 PyResponse response;
                 const VisionServiceStatus status =
                     CallWithoutGil([&] {
-                        return self.Infer(request, &response);
+                        return self.Infer(request, response);
                     });
                 return MakeFlatResponse(status, std::move(response));
             },
@@ -724,7 +725,7 @@ PYBIND11_MODULE(_vision_service_cpp, m) {
                 PyResponse response;
                 const VisionServiceStatus status =
                     CallWithoutGil([&] {
-                        return self.Infer(request, &response);
+                        return self.Infer(request, response);
                     });
                 return MakeFlatResponse(status, std::move(response));
             },
@@ -735,7 +736,7 @@ PYBIND11_MODULE(_vision_service_cpp, m) {
             [](VisionService& self, const std::string& path) {
                 PyResponse response;
                 const VisionServiceStatus st = CallWithoutGil([&] {
-                    return self.Infer(path, &response, VisionServiceInferParams{});
+                    return self.Infer(path, response);
                 });
                 py::object values = py::cast(ExtractEmbedding(st, response));
                 return py::make_tuple(st, std::move(values), std::move(response));
@@ -747,7 +748,7 @@ PYBIND11_MODULE(_vision_service_cpp, m) {
                 cv::Mat mat = NumpyToMatBgr(arr);
                 PyResponse response;
                 const VisionServiceStatus st = CallWithoutGil([&] {
-                    return self.Infer(mat, &response, VisionServiceInferParams{});
+                    return self.Infer(mat, response);
                 });
                 py::object values = py::cast(ExtractEmbedding(st, response));
                 return py::make_tuple(st, std::move(values), std::move(response));
@@ -796,7 +797,7 @@ PYBIND11_MODULE(_vision_service_cpp, m) {
                 request.sequence_height = image_height;
                 PyResponse response;
                 const VisionServiceStatus st = CallWithoutGil([&] {
-                    return self.Infer(request, &response);
+                    return self.Infer(request, response);
                 });
                 py::object values = py::cast(ExtractClassScores(response));
                 return py::make_tuple(st, std::move(values), std::move(response));
@@ -829,7 +830,7 @@ PYBIND11_MODULE(_vision_service_cpp, m) {
                 cv::Mat in = NumpyToMatBgr(arr);
                 cv::Mat out;
                 const VisionServiceStatus st = CallWithoutGil([&] {
-                    return self.Draw(in, response, &out);
+                    return self.DrawLabeled(in, response, &out);
                 });
                 return py::make_tuple(st, MatToNumpyBGR(out));
             },

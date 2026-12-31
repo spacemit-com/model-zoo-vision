@@ -46,7 +46,7 @@ tests:
 
   # ---------- scheduled：性能采集 ----------
   - name: vision-infer-perf
-    description: Collect yolov8n end-to-end FPS / model_infer_ms via vision_infer_benchmark (runs=50, warmup=5). Collect-only by default; threshold assertion gated by env.
+    description: Collect timing for the configured weight of each example (runs=50, warmup=5). The FPS threshold is optional.
     category: performance
     scopes: [scheduled]
     timeout_s: 600
